@@ -70,7 +70,9 @@ export const recordedKeyboard=leadId=>outcomeKeys(leadId);
 export async function sendLead(ctx,lead,reused=false){
  if(!lead){await ctx.say('✅ شماره جدیدی در صف شما نمانده است. از مدیر بخواه شماره‌های تازه وارد کند.');return}
  const {chat,env}=ctx;
- await ctx.say((reused?'🔁 پرونده باز فعلی':'📞 شماره جدید')+'\n🏬 مزون: '+lead.salon_name+'\n👤 مخاطب: '+(lead.contact_name||'نامشخص')+'\n📍 شهر: '+(lead.city||'نامشخص')+'\n📱 تلفن: '+lead.phone+(lead.note?'\nℹ️ '+lead.note:'')+'\n\nروی کارت مخاطب زیر بزن تا شماره در شماره‌گیر آیفون باز شود. پس از تماس، فایل ضبط‌شده را همین‌جا ارسال کن و گزارش کوتاه بنویس.\n\n⚠️ وضعیت تماس فقط با انتخاب دکمه یا ارسال فایل ثبت می‌شود.');
+ const previous=await get(ctx.db,'SELECT analysis FROM sales_call_reports WHERE phone_lead_id=? AND status=\'success\' ORDER BY created_at DESC LIMIT 1',lead.id);
+ let ai={};try{ai=JSON.parse(previous?.analysis||'{}')}catch{}
+ await ctx.say((reused?'🔁 پرونده باز فعلی':lead.followup_count?'🔔 پیگیری سررسیدشده':'📞 شماره جدید')+'\n🏬 مزون: '+lead.salon_name+'\n👤 مخاطب: '+(lead.contact_name||'نامشخص')+'\n📍 شهر: '+(lead.city||'نامشخص')+'\n📱 تلفن: '+lead.phone+(lead.note?'\nℹ️ '+lead.note:'')+(lead.followup_count?'\n🔁 تعداد نوبت‌های پیگیری: '+lead.followup_count:'')+(lead.followup_reason?'\n📌 علت تماس مجدد: '+(followupLabel[lead.followup_reason]||lead.followup_reason):'')+(lead.short_report?'\n📝 گزارش قبلی: '+lead.short_report.slice(0,350):'')+(ai.summary?'\n🤖 خلاصه تماس قبلی: '+String(ai.summary).slice(0,350):'')+'\n\nروی کارت مخاطب زیر بزن تا شماره در شماره‌گیر آیفون باز شود. پس از تماس، فایل ضبط‌شده را همین‌جا ارسال کن و گزارش کوتاه بنویس.\n\n⚠️ وضعیت تماس فقط با انتخاب دکمه یا ارسال فایل ثبت می‌شود.');
  await call(env,'telegram','sendContact',{chat_id:chat,phone_number:lead.phone,first_name:lead.contact_name||lead.salon_name,last_name:lead.contact_name?lead.salon_name:''});
  await ctx.say('عملیات برای «'+lead.salon_name+'»:',{reply_markup:lead.status==='awaiting_outcome'?outcomeKeys(lead.id):keyboard(true,lead.id)});
 }
