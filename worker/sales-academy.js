@@ -9,7 +9,7 @@ const sound=m=>m.voice||m.audio||(m.document&&(/audio\//.test(m.document.mime_ty
 export const PASS_SCORE=70;
 export function normalizeChapter(x){
  must(Number.isInteger(x?.chapter_no)&&x.chapter_no>=1&&x.chapter_no<=30,'فصل باید بین ۱ تا ۳۰ باشد',400);
- const title=cut(x.title,110),source_title=cut(x.source_title,150),source_text=cut(x.source_text,14000),questions=x.questions;
+ const title=cut(x.title,110),source_title=cut(x.source_title,150),source_text=cut(x.source_text,60000),questions=x.questions;
  must(title.length>=3&&source_title.length>=3&&source_text.length>=120,'عنوان و متن واقعی فصل لازم است',400);
  must(Array.isArray(questions)&&[2,3].includes(questions.length),'هر فصل ۲ یا ۳ سؤال دارد',400);
  const qs=questions.map((q,i)=>{const customer=cut(q.customer,700),ideal_answer=cut(q.ideal_answer,1600),criteria=Array.isArray(q.criteria)?q.criteria.map(z=>cut(z,160)).filter(Boolean).slice(0,6):[];
@@ -119,11 +119,11 @@ async function assess(ctx,rep,c,p,entry,media){
   tmp='sales-call-temp:'+crypto.randomUUID().replace(/-/g,'')+crypto.randomUUID().replace(/-/g,'');
   await env.KV.put(tmp,bytes,{expirationTtl:1800,metadata:{mime:media.mime_type||'audio/ogg'}});
   const q=parse(c.questions_json)[p.question_idx];
-  const prompt=['فایل صوتی پاسخ فروشنده به سؤال مشتری است. ابتدا متن فارسی دقیق را پیاده کن. سپس ONLY بر اساس متن منبع و معیارهای تعیین‌شده نمره بده.',
-   'به لهجه، جنسیت، سن یا خوش‌صدایی امتیاز نده. پاسخ درست با عبارات متفاوت پذیرفته است؛ هیچ اطلاعاتی اختراع نکن.',
+  const prompt=['این آزمون کاملاً منبع‌محور است: فایل PDF فصل (متن منبع زیر) تنها مرجع سؤال، پاسخ صحیح و نمره است؛ پادکست فقط ابزار آموزش بازاریاب است و مرجع آزمون نیست. وویس بازاریاب صرفاً پاسخ امتحانی است: ابتدا آن را دقیق به فارسی پیاده کن، سپس مشابهت معنایی مفاهیم و اجرای روش‌های PDF را بسنج، نه شباهت لفظی یا تقلید کلمات انگلیسی.',
+   'امتیاز به لهجه، جنسیت، سن، روانی صدا یا تطابق لفظی با پادکست نده. اصطلاحات کتاب می‌توانند با بیان طبیعی فارسی بازگویی شوند. پاسخ‌های منطقی جایگزین را در صورت انطباق با اصول PDF بپذیر. ادعاهای خلاف منبع، ساختن مشتری قبلی یا آمار ناموجود را امتیاز مثبت نده.',
    'منبع: '+c.source_title,'متن درس: '+c.source_text,'سؤال مشتری: '+q.customer,'پاسخ مرجع: '+q.ideal_answer,'معیارها: '+q.criteria.join('؛ '),
    'نمره ۰ تا ۱۰۰ با اوزان صحت محتوا ۵۰، پاسخ به اعتراض ۳۰، جمع‌بندی و اقدام بعدی ۲۰.',
-   'فقط JSON معتبر با کلیدهای transcript,score,feedback,missed,better_answer بده.'].join('\n');
+   'برای بازخورد، صفحه یا تیتر مرتبط از متن منبع را در feedback ذکر کن تا مدیر قابل ردگیری باشد. نمره ۰ تا ۱۰۰ و نتیجه فقط براساس PDF فصل. فقط JSON معتبر با کلیدهای transcript,score,feedback,missed,better_answer بده.'].join('\n');
   const claimed=await run(db,"UPDATE sales_academy_answers SET status='submitted' WHERE id=? AND status='received'",entry.id);
   must(claimed.meta?.changes===1,'فایل قبلاً ارسال شده',409);sent=true;
   const url=(env.APP_ORIGIN||ctx.origin)+'/api/sales-audio/'+tmp.slice(16);
@@ -183,7 +183,7 @@ export async function adminAcademyReport(db){
 }
 
 export async function draftChapterQuestions(env,input){
- const source_text=cut(input?.source_text,14000),source_title=cut(input?.source_title,150),chapter_title=cut(input?.title,110);
+ const source_text=cut(input?.source_text,60000),source_title=cut(input?.source_title,150),chapter_title=cut(input?.title,110);
  must(source_text.trim().length>=120&&source_title.trim().length>=3&&chapter_title.trim().length>=3,'منبع واقعی فصل، عنوان منبع و عنوان فصل لازم است',400);
  must(env.KIE_API_KEY,'کلید KIE در سرور تنظیم نشده',503);
  const prompt=[
