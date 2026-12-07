@@ -47,7 +47,7 @@ test('followup reminders and queue support direct rescheduling of owned leads',(
  assert.match(bot,/action==='reschedule'/);
  assert.match(bot,/pending\.awaiting_lead_id/);
  assert.match(bot,/status IN \('active','awaiting_outcome','followup'\)/);
- assert.match(bot,/زمان پیگیری/);
+ assert.match(bot,/تغییر موعد پیگیری/);
  assert.match(followupGuidance.thinking,/۳ روز/);
  assert.match(followupGuidance.no_answer,/یک روز/);
 });
