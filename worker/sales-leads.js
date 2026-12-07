@@ -63,6 +63,7 @@ export const keyboard=(active=true,leadId='')=>({inline_keyboard:active?[
  [{text:'📝 ثبت گزارش کوتاه',callback_data:'sl:note:'+leadId.slice(0,8)},{text:'📵 پاسخ نداد',callback_data:'sl:noanswer:'+leadId.slice(0,8)}],
  [{text:'❌ شماره اشتباه',callback_data:'sl:invalid:'+leadId.slice(0,8)},{text:'⏭ شماره بعدی',callback_data:'sl:next'}]
 ]:[[{text:'📞 دریافت شماره بعدی',callback_data:'sl:next'}]]});
+export const recordedKeyboard=leadId=>({inline_keyboard:[[{text:'📝 گزارش کوتاه تکمیلی',callback_data:'sl:note:'+leadId.slice(0,8)},{text:'📞 شماره بعدی',callback_data:'sl:next'}]]});
 export async function sendLead(ctx,lead,reused=false){
  if(!lead){await ctx.say('✅ شماره جدیدی در صف شما نمانده است. از مدیر بخواه شماره‌های تازه وارد کند.');return}
  const {chat,env}=ctx;
