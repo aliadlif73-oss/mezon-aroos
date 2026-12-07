@@ -66,7 +66,7 @@ export const keyboard=(active=true,leadId='')=>({inline_keyboard:active?[
  [{text:'📝 ثبت گزارش کوتاه',callback_data:'sl:note:'+leadId.slice(0,8)},{text:'📵 پاسخ نداد',callback_data:'sl:noanswer:'+leadId.slice(0,8)}],
  [{text:'❌ شماره اشتباه',callback_data:'sl:invalid:'+leadId.slice(0,8)},{text:'⏭ شماره بعدی',callback_data:'sl:next'}]
 ]:[[{text:'📞 دریافت شماره بعدی',callback_data:'sl:next'}]]});
-export const recordedKeyboard=leadId=>({inline_keyboard:[[{text:'📝 گزارش کوتاه تکمیلی',callback_data:'sl:note:'+leadId.slice(0,8)},{text:'📞 شماره بعدی',callback_data:'sl:next'}]]});
+export const recordedKeyboard=leadId=>outcomeKeys(leadId);
 export async function sendLead(ctx,lead,reused=false){
  if(!lead){await ctx.say('✅ شماره جدیدی در صف شما نمانده است. از مدیر بخواه شماره‌های تازه وارد کند.');return}
  const {chat,env}=ctx;
@@ -127,5 +127,75 @@ export async function saveLeadNote(ctx,rep,textIn){
  await run(ctx.db,'UPDATE sales_call_bot_links SET awaiting_lead_id=NULL WHERE marketer_id=?',rep.marketer_id);
  await addHistory(ctx.db,lead.id,rep.marketer_id,'note',note).catch(()=>{});
  await ctx.say('✅ یادداشت «'+lead.salon_name+'» ثبت شد.\n'+(lead.status==='awaiting_outcome'?'اکنون نتیجه مکالمه را انتخاب کن.':lead.status==='followup'?'پیگیری این مزون برای موعد مشخص برنامه‌ریزی شده است.':'فایل صوتی یا نتیجه تماس را ثبت کن.'),{reply_markup:lead.status==='awaiting_outcome'?outcomeKeys(lead.id):keyboard(lead.status==='active',lead.id)});
+ return true;
+}
+
+
+// The sales follow-up buttons are separate from regular boutique bot callbacks.
+export async function handleFollowupCallback(ctx,query){
+ if(ctx.p!=='telegram'||!query.data?.startsWith('sf:'))return false;
+ const chat=String(query.message?.chat?.id||query.from?.id||'');
+ await call(ctx.env,'telegram','answerCallbackQuery',{callback_query_id:query.id}).catch(()=>{});
+ const rep=await get(ctx.db,'SELECT l.marketer_id,m.name FROM sales_call_bot_links l JOIN marketers m ON m.id=l.marketer_id WHERE l.chat_id=? AND m.active=1',chat);
+ if(!rep)return true;
+ ctx.chat=chat;ctx.say=(msg,extra={})=>call(ctx.env,'telegram','sendMessage',{chat_id:chat,text:msg,...extra});
+ const parts=query.data.split(':'),action=parts[1],prefix=parts[parts.length-1];
+ const active=await activeLead(ctx.db,rep.marketer_id);
+ if(!active||active.id.slice(0,8)!==prefix){
+  await ctx.say('این دکمه مربوط به پرونده فعال فعلی نیست. برای پرونده جدید /next را بزن.');
+  return true;
+ }
+ if(action==='r'){
+  const reason=parts[2];
+  try{
+   await beginFollowup(ctx.db,rep.marketer_id,active.id,reason);
+   await ctx.say('📅 برای «'+active.salon_name+'»، علت پیگیری «'+(followupLabel[reason]||'پیگیری')+'» ثبت موقت شد.\nزمان دقیق تماس مجدد را انتخاب کن. بدون تاریخ، پرونده بسته نمی‌شود.',{reply_markup:followupKeys(active.id)});
+  }catch(e){await ctx.say('⚠️ '+e.message)}
+  return true;
+ }
+ if(action==='c'){
+  try{
+   await closeLead(ctx.db,rep.marketer_id,active.id,parts[2]);
+   await ctx.say('✅ نتیجه قطعی برای «'+active.salon_name+'» ذخیره شد. برای ادامه:',{reply_markup:keyboard(false)});
+  }catch(e){await ctx.say('⚠️ '+e.message)}
+  return true;
+ }
+ const pending=await get(ctx.db,'SELECT awaiting_lead_id,awaiting_action FROM sales_call_bot_links WHERE marketer_id=?',rep.marketer_id);
+ const valid=pending?.awaiting_lead_id===active.id&&pending.awaiting_action?.startsWith('date:');
+ if(!valid){await ctx.say('ابتدا علت پیگیری را انتخاب کن؛ گزینه زمان قبلی معتبر نیست.');return true}
+ const reason=pending.awaiting_action.slice(5);
+ if(action==='t'){
+  const days=Number(parts[2]),hour=Number(parts[3]);
+  if(![1,2,3,7].includes(days)||![10,15].includes(hour)){await ctx.say('زمان از پیش تعریف‌شده معتبر نیست');return true}
+  try{
+   const due=defaultFollowupTime(days,hour);
+   await scheduleFollowup(ctx.db,rep.marketer_id,active.id,reason,due);
+   await ctx.say('✅ «'+active.salon_name+'» برای پیگیری در '+whenLabel(due)+' ثبت شد.\nدر موعد مقرر یادآوری تلگرام ارسال می‌شود و این مزون در اولویت شماره‌دهی قرار می‌گیرد.',{reply_markup:keyboard(false)});
+  }catch(e){await ctx.say('⚠️ '+e.message)}
+  return true;
+ }
+ if(action==='custom'){await ctx.say('📅 تاریخ شمسی و ساعت به وقت تهران را در یک پیام بفرست.\nمثال: ۱۴۰۵/۰۹/۱۸ ۱۴:۳۰\nیا تاریخ میلادی: 2026-12-09 14:30\n\nساعت مجاز ۸ تا ۲۱ و حداکثر ۱۲۰ روز آینده است.');return true}
+ if(action==='cancel'){
+  await run(ctx.db,"UPDATE sales_call_bot_links SET awaiting_lead_id=NULL,awaiting_action='' WHERE marketer_id=?",rep.marketer_id);
+  await ctx.say('انتخاب زمان لغو شد؛ پرونده همچنان باز است. یکی از نتایج تماس را مشخص کن.',{reply_markup:outcomeKeys(active.id)});
+  return true;
+ }
+ return true;
+}
+export async function handleFollowupText(ctx,rep,textIn){
+ const pending=await get(ctx.db,'SELECT awaiting_lead_id,awaiting_action FROM sales_call_bot_links WHERE marketer_id=?',rep.marketer_id);
+ if(!pending?.awaiting_action?.startsWith('date:'))return false;
+ if(textIn.startsWith('/'))return false;
+ const lead=await activeLead(ctx.db,rep.marketer_id);
+ if(!lead||lead.id!==pending.awaiting_lead_id){
+  await run(ctx.db,"UPDATE sales_call_bot_links SET awaiting_lead_id=NULL,awaiting_action='' WHERE marketer_id=?",rep.marketer_id);
+  await ctx.say('پرونده فعال تغییر کرده؛ دوباره /next را بزن.');
+  return true;
+ }
+ try{
+  const due=parseFollowupTime(textIn);
+  await scheduleFollowup(ctx.db,rep.marketer_id,lead.id,pending.awaiting_action.slice(5),due);
+  await ctx.say('✅ پیگیری «'+lead.salon_name+'» در '+whenLabel(due)+' ثبت شد. در زمان مقرر یادآوری دریافت می‌کنی.',{reply_markup:keyboard(false)});
+ }catch(e){await ctx.say('⚠️ '+e.message+'\nدوباره تاریخ و ساعت را بفرست یا از دکمه‌های زمان استفاده کن.',{reply_markup:followupKeys(lead.id)})}
  return true;
 }
