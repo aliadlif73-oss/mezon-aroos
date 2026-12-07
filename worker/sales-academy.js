@@ -110,15 +110,24 @@ export async function academyCallback(ctx,q){
  return true;
 }
 export function parseGrade(raw){
- const text=String(raw||'').trim();let j;
+ const text=(raw&&typeof raw==='object'?JSON.stringify(raw):String(raw||'')).trim();let j;
  try{j=JSON.parse(text)}catch{const a=text.indexOf('{'),b=text.lastIndexOf('}');must(a>=0&&b>a,'خروجی ارزیاب JSON معتبر ندارد',502);j=JSON.parse(text.slice(a,b+1))}
  must(typeof j.transcript==='string'&&j.transcript.trim().length>=10,'متن قابل ارزیابی در وویس نیست',502);
- must(Number.isFinite(Number(j.score))&&Number(j.score)>=0&&Number(j.score)<=100,'امتیاز معتبر نیست',502);
+ must((typeof j.score==='number'||(typeof j.score==='string'&&j.score.trim()!==''))&&Number.isFinite(Number(j.score))&&Number(j.score)>=0&&Number(j.score)<=100,'امتیاز معتبر نیست',502);
  must(typeof j.feedback==='string'&&j.feedback.trim().length>=5,'بازخورد معتبر نیست',502);
  return {transcript:cut(j.transcript,4000),score:Math.round(Number(j.score)),feedback:cut(j.feedback,1200),missed:cut(j.missed,700),better_answer:cut(j.better_answer,1100)};
 }
+const gradeFormat={type:'json_schema',json_schema:{name:'academy_grade',strict:true,schema:{type:'object',properties:{transcript:{type:'string'},score:{type:'integer'},feedback:{type:'string'},missed:{type:'string'},better_answer:{type:'string'}},required:['transcript','score','feedback','missed','better_answer'],additionalProperties:false}}};
+export function extractAcademyGrade(payload){
+ must(payload&&typeof payload==='object','پاسخ KIE قابل خواندن نیست',502);
+ must(!payload.error&&(payload.code==null||Number(payload.code)===200),'KIE درخواست ارزیابی را نپذیرفت (کد '+(Number.isFinite(Number(payload.code))?Number(payload.code):'API')+')',502);
+ const choice=payload.choices?.[0];
+ must(choice?.finish_reason!=='length','پاسخ ارزیاب ناقص است',502);
+ const v=choice?.message?.content;
+ return parseGrade(Array.isArray(v)?v.map(x=>typeof x==='string'?x:typeof x?.text==='string'?x.text:'').join(''):v);
+}
 async function assess(ctx,rep,c,p,entry,media){
- const {db,env}=ctx;let tmp='',sent=false;
+ const {db,env}=ctx;let tmp='',sent=false,responded=false;
  try{
   must(env.KIE_API_KEY&&env.KV,'سرویس KIE یا فضای صوت فعال نیست',503);
   const f=await call(env,'telegram','getFile',{file_id:media.file_id});
@@ -138,11 +147,11 @@ async function assess(ctx,rep,c,p,entry,media){
   const claimed=await run(db,"UPDATE sales_academy_answers SET status='submitted' WHERE id=? AND status='received'",entry.id);
   must(claimed.meta?.changes===1,'فایل قبلاً ارسال شده',409);sent=true;
   const url=(env.APP_ORIGIN||ctx.origin)+'/api/sales-audio/'+tmp.slice(16);
-  const r=await fetch('https://api.kie.ai/gemini-3-pro/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({stream:false,messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}]}),signal:AbortSignal.timeout(60000)});
-  const j=await r.json().catch(()=>({}));
-  must(r.ok&&!j.error,'KIE پاسخ ارزیابی معتبر نداد',502);
-  const v=j.choices?.[0]?.message?.content;
-  const grade=parseGrade(typeof v==='string'?v:Array.isArray(v)?v.map(x=>x.text||'').join(''):'');
+  const r=await fetch('https://api.kie.ai/gemini-3-pro/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({stream:false,include_thoughts:false,reasoning_effort:'low',response_format:gradeFormat,messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}]}),signal:AbortSignal.timeout(60000)});
+  const raw=await r.text();responded=true;
+  must(r.ok,'خطای HTTP سرویس ارزیابی: '+r.status,502);
+  let j;try{j=JSON.parse(raw)}catch{must(false,'پاسخ سرویس ارزیابی JSON معتبر نیست',502)}
+  const grade=extractAcademyGrade(j);
   await run(db,"UPDATE sales_academy_answers SET status='success',score=?,transcript=?,feedback=?,finished_at=? WHERE id=? AND status='submitted'",grade.score,grade.transcript,grade.feedback,Date.now(),entry.id);
   const now=await get(db,'SELECT * FROM sales_academy_progress WHERE marketer_id=? AND chapter_no=?',rep,c.chapter_no);
   if(!now||now.chapter_version!==c.version||now.question_idx!==p.question_idx){await ctx.say('این پاسخ ارزیابی شد اما فصل تغییر کرده است؛ نتیجه فقط در سوابق نگه داشته شد.');return}
@@ -158,8 +167,9 @@ async function assess(ctx,rep,c,p,entry,media){
    await ctx.say('📉 میانگین '+avg+'٪ کمتر از ۷۰ است. درس را دوباره گوش کن و در سه چالش بعدی شرکت کن. سوابق قبلی حفظ شده‌اند.',{reply_markup:{inline_keyboard:[[{text:'🔁 شروع دوباره آموزش',callback_data:'ac:open'}]]}});
   }
  }catch(e){
-  await run(db,'UPDATE sales_academy_answers SET status=?,error_code=?,finished_at=? WHERE id=?',sent?'uncertain':'failed',cut(e.message,140),Date.now(),entry.id).catch(()=>{});
-  await ctx.say((sent?'⚠️ وضعیت درخواست KIE نامشخص است و برای جلوگیری از هزینه دوباره، خودکار تکرار نمی‌شود.':'⚠️ پردازش صوت قبل از درخواست KIE متوقف شد.')+'\nشناسه: '+entry.id.slice(0,8)+'\n'+cut(e.message,140)).catch(()=>{});
+  const uncertain=sent&&!responded;
+  await run(db,"UPDATE sales_academy_answers SET status=?,error_code=?,finished_at=? WHERE id=? AND status IN ('received','submitted')",uncertain?'uncertain':'failed',cut(e.message,140),Date.now(),entry.id).catch(()=>{});
+  await ctx.say((uncertain?'⚠️ وضعیت درخواست نامشخص است؛ برای جلوگیری از هزینه دوباره، مدیر باید آن را بررسی کند.':'⚠️ ارزیابی این پاسخ کامل نشد. نمره‌ای ثبت نشده؛ یک وویس جدید برای همین سؤال بفرست. درخواست قبلی خودکار تکرار نمی‌شود.')+'\nشناسه: '+entry.id.slice(0,8)+'\n'+cut(e.message,140)).catch(()=>{});
  }finally{if(tmp)await env.KV.delete(tmp).catch(()=>{})}
 }
 export async function academyMessage(ctx,m,text,rep){
@@ -171,6 +181,8 @@ export async function academyMessage(ctx,m,text,rep){
  must(Number(media.duration)>=10&&Number(media.duration)<=180,'وویس باید بین ۱۰ و ۱۸۰ ثانیه باشد',400);
  const unique=media.file_unique_id||media.file_id;
  if(await get(ctx.db,'SELECT id FROM sales_academy_answers WHERE marketer_id=? AND telegram_file_unique_id=?',rep,unique)){await ctx.say('وویس تکراری است. پاسخ جدید ضبط کن.');return true}
+ // Legacy parser errors were marked uncertain even though a response had arrived.
+ await run(ctx.db,"UPDATE sales_academy_answers SET status='failed' WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND question_idx=? AND status='uncertain' AND error_code='خروجی ارزیاب JSON معتبر ندارد'",rep,c.chapter_no,c.version,p.question_idx);
  if(await get(ctx.db,"SELECT id FROM sales_academy_answers WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND question_idx=? AND status IN ('received','submitted','uncertain') LIMIT 1",rep,c.chapter_no,c.version,p.question_idx)){await ctx.say('⏳ نتیجه ارزیابی فعلی هنوز مشخص نشده است؛ فایل تازه ارسال نکن.');return true}
  const entry={id:uid()};
  await run(ctx.db,"INSERT INTO sales_academy_answers(id,marketer_id,chapter_no,chapter_version,question_idx,telegram_file_unique_id,status,created_at) VALUES(?,?,?,?,?,?,'received',?)",entry.id,rep,c.chapter_no,c.version,p.question_idx,unique,Date.now());
