@@ -14,6 +14,14 @@ const outcomes=['won','lost','invalid'];
 const safe=s=>String(s||'').trim().slice(0,500);
 export const followupLabel={no_answer:'پاسخ نداد',thinking:'فرصت برای تصمیم‌گیری',busy:'الان فرصت ندارند',demo:'ارسال دمو و پیگیری',callback:'درخواست تماس مجدد',other:'سایر'};
 export const outcomeLabel={won:'فروش موفق',lost:'عدم تمایل قطعی',invalid:'شماره اشتباه'};
+export const followupGuidance={
+ no_answer:'پیشنهاد داخلی: یک روز کاری بعد تماس بگیر؛ این فقط پیشنهاد است، نه زمانی که مشتری تأیید کرده.',
+ thinking:'اگر مشتری زمان نداده، پیشنهاد داخلی ۳ روز بعد است؛ اول از مشتری بپرس چه روز و ساعتی برای تصمیم‌گیری مناسب‌تر است.',
+ busy:'از مخاطب ساعت مناسبش را بپرس؛ زمان انتخابی خودت را به‌عنوان توافق مشتری ثبت نکن.',
+ demo:'بعد از ارسال لینک یا فایل دمو، زمان پیگیری را با مشتری هماهنگ کن.',
+ callback:'زمان درخواست‌شده توسط مشتری را دقیق وارد کن، نه یک زمان فرضی.',
+ other:'علت و زمان پیگیری را در گزارش کوتاه تماس ثبت کن.'
+};
 export const whenLabel=(ms)=>ms?fmtDate.format(ms):'نامشخص';
 export function defaultFollowupTime(days,hour,now=nowMs()){
  const local=new Date(now+OFFSET),day=Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate());
