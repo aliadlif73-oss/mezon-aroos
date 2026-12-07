@@ -646,7 +646,22 @@ function academyCard(){
       }
      };
      xhr.onerror=function(){/* handled by readyState 4 */};
-     xhr.send(body);
+     // Use browser audio metadata as a fallback if Telegram omits M4A duration.
+     // The server also independently reads the M4A mvhd header.
+     var probe=document.createElement('audio'),objectUrl=URL.createObjectURL(f),finished=false;
+     function finishProbe(){
+      if(finished)return;finished=true;
+      var duration=Number(probe.duration);
+      if(Number.isFinite(duration)&&duration>=30&&duration<=3600){
+       body.append('duration_seconds',String(Math.ceil(duration)));
+       state.textContent='🎧 مدت صوت: '+Math.ceil(duration/60)+' دقیقه — در حال ارسال فایل…';
+      }
+      probe.removeAttribute('src');probe.load();URL.revokeObjectURL(objectUrl);
+      xhr.send(body);
+     }
+     probe.preload='metadata';probe.onloadedmetadata=finishProbe;probe.onerror=finishProbe;
+     probe.src=objectUrl;
+     setTimeout(finishProbe,2500);
     }});
     rows.append(el('div',{class:'salon stack'},[
      el('div',{class:'grow'},[
