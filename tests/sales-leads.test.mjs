@@ -30,7 +30,8 @@ test('lead action buttons target exact lead and show telephone-next action',()=>
  assert.match(JSON.stringify(kb),/sl:note:01234567/);
  assert.match(JSON.stringify(kb),/sl:noanswer:01234567/);
  assert.match(JSON.stringify(kb),/sl:invalid:01234567/);
- assert.match(JSON.stringify(recordedKeyboard('01234567-abcd-efab-abcd-123456789012')),/sl:next/);
+ assert.match(JSON.stringify(recordedKeyboard('01234567-abcd-efab-abcd-123456789012')),/sf:r:thinking:01234567/);
+ assert.doesNotMatch(JSON.stringify(recordedKeyboard('01234567-abcd-efab-abcd-123456789012')),/sl:next/);
 });
 test('admin upload is a protected separate owner-only route and uses scoped sales endpoints',()=>{
  assert.match(salesLeadsAdminHTML,/\/api\/sales\/admin\/phone-leads/);
