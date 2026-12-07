@@ -596,36 +596,75 @@ function inquiriesCard(){
 
 
 function academyCard(){
- var root=el('section',{class:'card stack'}),rows=el('div',{class:'stack'}),msg=el('p',{class:'muted',role:'status',text:'در حال بررسی فصل‌های آموزشی…'});
+ var root=el('section',{class:'card stack'}),rows=el('div',{class:'stack'}),msg=el('p',{class:'muted',role:'status',text:'در حال دریافت وضعیت فصل‌ها…'});
  function load(){
   return api('/api/sales/admin/academy/chapters').then(function(d){
    rows.replaceChildren();
+   msg.textContent='وضعیت فصل‌ها به‌روز شد.';
    var chapters=d.chapters||[];
-   if(!chapters.length){rows.append(h('p','هنوز هیچ فصل ثبت نشده است.','muted'));return}
+   if(!chapters.length){rows.append(h('p','هنوز هیچ فصل آموزشی ثبت نشده است.','muted'));return}
    chapters.forEach(function(c){
-    var exists=!!c.audio_file_id,ready=!!c.published;
-    var file=el('input',{type:'file',accept:'.m4a,.mp3,.ogg,.wav,audio/*',style:'width:100%;max-width:300px'});
-    var upload=el('button',{class:'btn btn--soft btn--sm',type:'button',text:exists?'جایگزینی فایل صوتی':'بارگذاری فایل صوتی',onclick:act(function(){
-     if(!file.files||!file.files[0])throw Error('فایل صوتی این فصل را انتخاب کن');
+    var published=!!c.published,hasAudio=!!c.audio_file_id;
+    var state=el('p',{role:'status',class:published?'notice notice--ok':'muted',text:published?'✅ فعال در ربات تلگرام — آزمون آماده است':hasAudio?'⚠️ فایل صوتی موجود است؛ فصل هنوز منتشر نشده':'⏳ فایل صوتی ثبت نشده — این فصل در ربات آزمون ندارد'});
+    var file=el('input',{type:'file',accept:'.m4a,.mp3,.ogg,.wav,audio/*',style:'display:block;width:100%;max-width:100%'});
+    var meter=el('progress',{max:'100',value:'0',style:'display:none;width:100%;height:16px;accent-color:#087a71'});
+    var percent=el('p',{role:'status',class:'muted',style:'display:none',text:'بارگذاری: ۰٪'});
+    var button=el('button',{class:'btn btn--primary',type:'button',text:published?'جایگزینی فایل و انتشار خودکار':'بارگذاری و انتشار خودکار',onclick:function(){
+     if(button.disabled)return;
+     if(!file.files||!file.files[0]){state.textContent='⚠️ ابتدا فایل صوتی همین فصل را انتخاب کن.';return}
      var f=file.files[0];
-     if(f.size>20000000)throw Error('حداکثر حجم فایل ۲۰ مگابایت است');
-     var data=new FormData();data.append('chapter_no',String(c.chapter_no));data.append('audio',f);
-     return fetch('/api/sales/admin/academy/audio',{method:'POST',body:data,credentials:'same-origin'}).then(function(r){return r.json().catch(function(){return {}}).then(function(x){if(!r.ok)throw Error(x.error||'بارگذاری انجام نشد');msg.textContent='✅ صوت فصل '+c.chapter_no+' ذخیره شد. برای فعال‌سازی دکمه انتشار را بزن.';return load()})});
-    })});
-    var publish=el('button',{class:'btn btn--primary btn--sm',type:'button',text:ready?'انتشار فعال است':'انتشار برای بازاریاب‌ها',onclick:act(function(){
-     if(!exists)throw Error('اول فایل صوتی همین فصل را بارگذاری کن');
-     if(!confirm('فصل '+c.chapter_no+' برای آزمون همه بازاریاب‌ها منتشر شود؟'))return;
-     return api('/api/sales/admin/academy/chapter',{chapter_no:c.chapter_no,title:c.title,source_title:c.source_title,source_text:c.source_text,audio_file_id:'',audio_duration:c.audio_duration,questions:c.questions,published:true}).then(function(){msg.textContent='✅ فصل '+c.chapter_no+' منتشر شد و بازاریاب‌ها در /academy آن را می‌بینند.';return load()});
-    })});
-    publish.disabled=ready||!exists;
+     if(f.size<1024||f.size>20000000){state.textContent='⚠️ حجم فایل باید بین ۱ کیلوبایت تا ۲۰ مگابایت باشد.';return}
+     var body=new FormData();body.append('chapter_no',String(c.chapter_no));body.append('audio',f);
+     var xhr=new XMLHttpRequest();
+     button.disabled=true;file.disabled=true;button.textContent='در حال بارگذاری…';
+     meter.style.display='block';meter.value=0;percent.style.display='block';
+     percent.textContent='آماده ارسال فایل: ۰٪';
+     state.textContent='⏳ بارگذاری فایل انتخاب‌شده آغاز شد. تا نمایش تأیید، صفحه را نبند.';
+     xhr.open('POST','/api/sales/admin/academy/audio');
+     xhr.timeout=120000;
+     xhr.upload.onprogress=function(e){
+      if(!e.lengthComputable){percent.textContent='در حال ارسال فایل به سرور…';return}
+      var p=Math.min(100,Math.floor(e.loaded/e.total*100));
+      meter.value=p;
+      percent.textContent=p<100?'ارسال فایل به سرور: '+p+'٪':'ارسال فایل: ۱۰۰٪ — در حال ثبت در تلگرام و انتشار فصل…';
+     };
+     xhr.onreadystatechange=function(){
+      if(xhr.readyState!==4)return;
+      var data={};try{data=JSON.parse(xhr.responseText||'{}')}catch(e){}
+      if(xhr.status>=200&&xhr.status<300&&data.published){
+       meter.value=100;percent.textContent='✅ بارگذاری، ذخیره در تلگرام و انتشار: ۱۰۰٪';
+       state.textContent='✅ فصل '+c.chapter_no+' منتشر شد. بازاریاب اکنون از /academy آن را می‌شنود و آزمون می‌دهد.';
+       button.textContent='فایل با موفقیت منتشر شد';
+       msg.textContent='✅ فصل '+c.chapter_no+' فعال شد.';
+       load();
+      }else{
+       var detail=data.error||data.message||(xhr.status===0?'اتصال قطع شد یا زمان درخواست تمام شد':'خطای سرور '+xhr.status);
+       percent.textContent='❌ انتشار تکمیل نشد — '+detail;
+       state.textContent='❌ '+detail;
+       button.textContent='تلاش دوباره برای بارگذاری';
+       button.disabled=false;file.disabled=false;
+      }
+     };
+     xhr.onerror=function(){/* handled by readyState 4 */};
+     xhr.send(body);
+    }});
     rows.append(el('div',{class:'salon stack'},[
-      el('div',{class:'grow'},[h('strong','فصل '+c.chapter_no+': '+c.title),h('small','منبع: '+c.source_title),h('small','آزمون: '+(c.questions||[]).length+' سؤال وویسی | وضعیت: '+(ready?'منتشرشده':exists?'صوت آماده؛ منتشرنشده':'در انتظار فایل صوتی'))]),
-      el('div',{class:'team__add'},[file,upload,publish])
+     el('div',{class:'grow'},[
+      h('strong','فصل '+c.chapter_no+': '+c.title),
+      h('small','منبع: '+c.source_title),
+      h('small','آزمون: '+(c.questions||[]).length+' سؤال وویسی')
+     ]),
+     state,
+     el('div',{class:'stack'},[file,button,meter,percent])
     ]));
    });
-  }).catch(function(e){msg.textContent='خطا در خواندن فصل‌ها: '+e.message})
+  }).catch(function(e){msg.textContent='⚠️ دریافت وضعیت فصل‌ها ناموفق بود: '+e.message});
  }
- root.append(h('h2','آکادمی آموزش و آزمون صوتی بازاریاب‌ها'),h('p','ابتدا برای هر فصل فایل صوتی مربوط به همان PDF را انتخاب و بارگذاری کن، سپس «انتشار برای بازاریاب‌ها» را بزن. فایل به تلگرام مدیر فرستاده می‌شود؛ فصل بعد از انتشار در ربات بازاریاب قابل شنیدن و آزمون است.','lead'),msg,rows);
+ root.append(
+  h('h2','آکادمی فروش تلفنی — مدیریت فصل‌ها'),
+  h('p','فایل صوتی هر فصل را انتخاب کن و فقط «بارگذاری و انتشار خودکار» را بزن. درصد ارسال زنده نمایش داده می‌شود. پس از تأیید ذخیره در تلگرام، همان فصل بدون دکمه اضافی فعال می‌شود.','lead'),
+  msg,rows
+ );
  load();return root;
 }
 
