@@ -42,7 +42,7 @@ export async function leadCounts(db,marketerId=''){
  return all(db,'SELECT status,COUNT(*) n FROM sales_phone_leads'+clause+' GROUP BY status',...(marketerId?[marketerId]:[]));
 }
 export async function adminLeadList(db,limit=100){
- return all(db,'SELECT l.id,l.phone,l.salon_name,l.contact_name,l.city,l.note,l.status,l.last_outcome,l.short_report,l.assigned_marketer_id,l.claimed_at,l.completed_at,m.name marketer FROM sales_phone_leads l JOIN marketers m ON m.id=l.assigned_marketer_id ORDER BY l.created_at DESC LIMIT ?',Math.min(250,limit));
+ return all(db,"SELECT l.id,l.phone,l.salon_name,l.contact_name,l.city,l.note,l.status,l.last_outcome,l.short_report,l.assigned_marketer_id,l.claimed_at,l.completed_at,m.name marketer, (SELECT c.analysis FROM sales_call_reports c WHERE c.phone_lead_id=l.id ORDER BY c.created_at DESC LIMIT 1) ai_analysis, (SELECT c.status FROM sales_call_reports c WHERE c.phone_lead_id=l.id ORDER BY c.created_at DESC LIMIT 1) ai_state FROM sales_phone_leads l JOIN marketers m ON m.id=l.assigned_marketer_id ORDER BY l.created_at DESC LIMIT ?",Math.min(250,limit));
 }
 export async function activeLead(db,marketerId){
  return get(db,"SELECT * FROM sales_phone_leads WHERE assigned_marketer_id=? AND status='active' ORDER BY claimed_at LIMIT 1",marketerId);
