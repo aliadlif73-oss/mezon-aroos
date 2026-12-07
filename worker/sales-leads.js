@@ -59,16 +59,16 @@ export async function claimLead(db,marketerId){
  }
  return {lead:await activeLead(db,marketerId),reused:false};
 }
-export const keyboard=(active=true)=>({inline_keyboard:active?[
- [{text:'📝 ثبت گزارش کوتاه',callback_data:'sl:note'},{text:'📵 پاسخ نداد',callback_data:'sl:noanswer'}],
- [{text:'❌ شماره اشتباه',callback_data:'sl:invalid'},{text:'⏭ شماره بعدی',callback_data:'sl:next'}]
+export const keyboard=(active=true,leadId='')=>({inline_keyboard:active?[
+ [{text:'📝 ثبت گزارش کوتاه',callback_data:'sl:note:'+leadId.slice(0,8)},{text:'📵 پاسخ نداد',callback_data:'sl:noanswer:'+leadId.slice(0,8)}],
+ [{text:'❌ شماره اشتباه',callback_data:'sl:invalid:'+leadId.slice(0,8)},{text:'⏭ شماره بعدی',callback_data:'sl:next'}]
 ]:[[{text:'📞 دریافت شماره بعدی',callback_data:'sl:next'}]]});
 export async function sendLead(ctx,lead,reused=false){
  if(!lead){await ctx.say('✅ شماره جدیدی در صف شما نمانده است. از مدیر بخواه شماره‌های تازه وارد کند.');return}
  const {chat,env}=ctx;
  await ctx.say((reused?'🔁 پرونده باز فعلی':'📞 شماره جدید')+'\n🏬 مزون: '+lead.salon_name+'\n👤 مخاطب: '+(lead.contact_name||'نامشخص')+'\n📍 شهر: '+(lead.city||'نامشخص')+'\n📱 تلفن: '+lead.phone+(lead.note?'\nℹ️ '+lead.note:'')+'\n\nروی کارت مخاطب زیر بزن تا شماره در شماره‌گیر آیفون باز شود. پس از تماس، فایل ضبط‌شده را همین‌جا ارسال کن و گزارش کوتاه بنویس.\n\n⚠️ وضعیت تماس فقط با انتخاب دکمه یا ارسال فایل ثبت می‌شود.');
  await call(env,'telegram','sendContact',{chat_id:chat,phone_number:lead.phone,first_name:lead.contact_name||lead.salon_name,last_name:lead.contact_name?lead.salon_name:''});
- await ctx.say('عملیات برای «'+lead.salon_name+'»:',{reply_markup:keyboard(true)});
+ await ctx.say('عملیات برای «'+lead.salon_name+'»:',{reply_markup:keyboard(true,lead.id)});
 }
 export async function receiveNext(ctx,marketerId){
  const result=await claimLead(ctx.db,marketerId);
@@ -81,9 +81,10 @@ export async function recordReceived(db,marketerId,leadId){
  const res=await run(db,"UPDATE sales_phone_leads SET status='completed',last_outcome='recorded',completed_at=?,updated_at=? WHERE id=? AND assigned_marketer_id=? AND status='active'",Date.now(),Date.now(),leadId,marketerId);
  return !!res.meta.changes;
 }
-async function statusChange(ctx,rep,status,label){
+async function statusChange(ctx,rep,status,label,expected){
  const lead=await activeLead(ctx.db,rep.marketer_id);
  if(!lead){await ctx.say('شماره فعالی نداری. «شماره بعدی» را بزن.');return}
+ if(lead.id.slice(0,8)!==expected){await ctx.say('این دکمه مربوط به پرونده قبلی است؛ از دکمه‌های پرونده فعلی استفاده کن.');return}
  await run(ctx.db,"UPDATE sales_phone_leads SET status=?,last_outcome=?,completed_at=?,updated_at=? WHERE id=? AND assigned_marketer_id=? AND status='active'",status,status,Date.now(),Date.now(),lead.id,rep.marketer_id);
  await ctx.say(label+' برای «'+lead.salon_name+'» ثبت شد.',{reply_markup:keyboard(false)});
 }
@@ -94,17 +95,18 @@ export async function handleLeadCallback(ctx,query){
  await call(ctx.env,'telegram','answerCallbackQuery',{callback_query_id:query.id}).catch(()=>{});
  if(!rep)return true;
  ctx.chat=chat;ctx.say=(msg,extra={})=>call(ctx.env,'telegram','sendMessage',{chat_id:chat,text:msg,...extra});
- const action=query.data.slice(3);
+ const [action,expected='']=query.data.slice(3).split(':');
  if(action==='next'){await receiveNext(ctx,rep.marketer_id);return true}
  if(action==='note'){
-  const lead=await activeLead(ctx.db,rep.marketer_id);
-  if(!lead){await ctx.say('شماره فعالی نداری؛ شماره بعدی را انتخاب کن.');return true}
+  let lead=await activeLead(ctx.db,rep.marketer_id);
+  if(!lead||lead.id.slice(0,8)!==expected){lead=await get(ctx.db,"SELECT * FROM sales_phone_leads WHERE assigned_marketer_id=? AND substr(id,1,8)=? AND status='completed'",rep.marketer_id,expected);}
+  if(!lead){await ctx.say('این دکمه مربوط به پرونده قابل‌ویرایش نیست.');return true}
   await run(ctx.db,'UPDATE sales_call_bot_links SET awaiting_lead_id=? WHERE marketer_id=?',lead.id,rep.marketer_id);
   await ctx.say('📝 گزارش کوتاه تماس با «'+lead.salon_name+'» را در یک پیام بفرست؛ مثلاً: صحبت با خانم رضایی، دمو خواستند، سه‌شنبه تماس بگیرم.');
   return true;
  }
- if(action==='noanswer'){await statusChange(ctx,rep,'no_answer','📵 بی‌پاسخ');return true}
- if(action==='invalid'){await statusChange(ctx,rep,'invalid','❌ شماره نامعتبر');return true}
+ if(action==='noanswer'){await statusChange(ctx,rep,'no_answer','📵 بی‌پاسخ',expected);return true}
+ if(action==='invalid'){await statusChange(ctx,rep,'invalid','❌ شماره نامعتبر',expected);return true}
  return true;
 }
 export async function saveLeadNote(ctx,rep,textIn){
@@ -113,11 +115,11 @@ export async function saveLeadNote(ctx,rep,textIn){
  if(!id)return false;
  if(textIn.startsWith('/'))return false;
  const lead=await get(ctx.db,'SELECT id,salon_name,status FROM sales_phone_leads WHERE id=? AND assigned_marketer_id=?',id,rep.marketer_id);
- if(!lead||lead.status!=='active'){await run(ctx.db,'UPDATE sales_call_bot_links SET awaiting_lead_id=NULL WHERE marketer_id=?',rep.marketer_id);return false}
+ if(!lead||!['active','completed'].includes(lead.status)){await run(ctx.db,'UPDATE sales_call_bot_links SET awaiting_lead_id=NULL WHERE marketer_id=?',rep.marketer_id);return false}
  const note=slice(textIn,1500);
  must(note.length>=2,'متن گزارش را بنویس');
  await run(ctx.db,'UPDATE sales_phone_leads SET short_report=?,updated_at=? WHERE id=? AND assigned_marketer_id=?',note,Date.now(),id,rep.marketer_id);
  await run(ctx.db,'UPDATE sales_call_bot_links SET awaiting_lead_id=NULL WHERE marketer_id=?',rep.marketer_id);
- await ctx.say('✅ یادداشت «'+lead.salon_name+'» ثبت شد.\nفایل ضبط تماس را ارسال کن یا وضعیت تماس را انتخاب کن.',{reply_markup:keyboard(true)});
+ await ctx.say('✅ یادداشت «'+lead.salon_name+'» ثبت شد.\n'+(lead.status==='completed'?'گزارش صوتی این تماس ثبت شده است؛ شماره بعدی را دریافت کن.':'فایل ضبط تماس را ارسال کن یا وضعیت تماس را انتخاب کن.'),{reply_markup:keyboard(lead.status==='active',lead.id)});
  return true;
 }
