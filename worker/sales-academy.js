@@ -1,0 +1,182 @@
+import {must,uid} from './domain.js';
+import {call} from './telegram.js';
+const get=(db,s,...x)=>db.prepare(s).bind(...x).first();
+const run=(db,s,...x)=>db.prepare(s).bind(...x).run();
+const all=async(db,s,...x)=>(await db.prepare(s).bind(...x).all()).results;
+const parse=s=>{try{return JSON.parse(s||'[]')}catch{return []}};
+const cut=(s,n=600)=>String(s||'').slice(0,n);
+const sound=m=>m.voice||m.audio||(m.document&&(/audio\//.test(m.document.mime_type||'')||/\.(mp3|m4a|ogg|wav)$/i.test(m.document.file_name||''))?m.document:null);
+export const PASS_SCORE=70;
+export function normalizeChapter(x){
+ must(Number.isInteger(x?.chapter_no)&&x.chapter_no>=1&&x.chapter_no<=30,'فصل باید بین ۱ تا ۳۰ باشد',400);
+ const title=cut(x.title,110),source_title=cut(x.source_title,150),source_text=cut(x.source_text,14000),questions=x.questions;
+ must(title.length>=3&&source_title.length>=3&&source_text.length>=120,'عنوان و متن واقعی فصل لازم است',400);
+ must(Array.isArray(questions)&&[2,3].includes(questions.length),'هر فصل ۲ یا ۳ سؤال دارد',400);
+ const qs=questions.map((q,i)=>{const customer=cut(q.customer,700),ideal_answer=cut(q.ideal_answer,1600),criteria=Array.isArray(q.criteria)?q.criteria.map(z=>cut(z,160)).filter(Boolean).slice(0,6):[];
+  must(customer.length>=15&&ideal_answer.length>=30&&criteria.length>=2,'متن سؤال، پاسخ مرجع و معیارهای فصل '+(i+1)+' ناقص است',400);return {customer,ideal_answer,criteria}});
+ const audio_duration=Number(x.audio_duration),audio_file_id=cut(x.audio_file_id,300);
+ must(Number.isInteger(audio_duration)&&audio_duration>=30&&audio_duration<=3600,'مدت صوت باید ۳۰ تا ۳۶۰۰ ثانیه باشد',400);
+ must(!audio_file_id||/^[\w-]{12,300}$/.test(audio_file_id),'شناسه فایل صوتی نامعتبر است',400);
+ return {chapter_no:x.chapter_no,title,source_title,source_text,questions:qs,audio_duration,audio_file_id,published:x.published===true};
+}
+export async function saveChapter(db,input){
+ const x=normalizeChapter(input),old=await get(db,'SELECT version,audio_file_id FROM sales_academy_chapters WHERE chapter_no=?',x.chapter_no);
+ const file=x.audio_file_id||old?.audio_file_id||null;
+ must(!x.published||file,'انتشار بدون فایل صوتی مجاز نیست',400);
+ const now=Date.now(),version=Number(old?.version||0)+1;
+ await run(db,"INSERT INTO sales_academy_chapters(chapter_no,title,source_title,source_text,audio_file_id,audio_duration,questions_json,published,version,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chapter_no) DO UPDATE SET title=excluded.title,source_title=excluded.source_title,source_text=excluded.source_text,audio_file_id=excluded.audio_file_id,audio_duration=excluded.audio_duration,questions_json=excluded.questions_json,published=excluded.published,version=excluded.version,updated_at=excluded.updated_at",x.chapter_no,x.title,x.source_title,x.source_text,file,x.audio_duration,JSON.stringify(x.questions),x.published?1:0,version,now);
+ return {chapter_no:x.chapter_no,version,published:x.published,audio_ready:!!file,questions:x.questions.length};
+}
+export async function setChapterAudio(db,n,file,duration){
+ must(Number.isInteger(n)&&n>=1&&n<=30&&/^[\w-]{12,300}$/.test(file),'شماره فصل یا فایل صوتی معتبر نیست',400);
+ must(Number.isInteger(duration)&&duration>=30&&duration<=3600,'مدت فایل باید بین ۳۰ تا ۳۶۰۰ ثانیه باشد',400);
+ const r=await run(db,'UPDATE sales_academy_chapters SET audio_file_id=?,audio_duration=?,published=0,version=version+1,updated_at=? WHERE chapter_no=?',file,duration,Date.now(),n);
+ must(r.meta?.changes===1,'ابتدا متن و سؤالات فصل را ثبت کن',404);
+ return {chapter_no:n,audio_ready:true,published:false};
+}
+export async function adminChapters(db){
+ return (await all(db,'SELECT * FROM sales_academy_chapters ORDER BY chapter_no')).map(x=>({...x,questions:parse(x.questions_json),questions_json:undefined,audio_file_id:x.audio_file_id?'SET':null}));
+}
+export async function academyGate(db,rep){
+ const cs=await all(db,'SELECT * FROM sales_academy_chapters WHERE published=1 AND audio_file_id IS NOT NULL ORDER BY chapter_no');
+ if(!cs.length)return {required:false,passed:true,completed:0,total:0,chapter:null};
+ const p=await all(db,'SELECT chapter_no,chapter_version,passed_at FROM sales_academy_progress WHERE marketer_id=?',rep);
+ const done=new Map(p.filter(x=>x.passed_at).map(x=>[x.chapter_no,x.chapter_version]));
+ const index=cs.findIndex(c=>done.get(c.chapter_no)!==c.version);
+ return {required:true,passed:index<0,completed:index<0?cs.length:index,total:cs.length,chapter:index<0?null:cs[index]};
+}
+async function progress(db,rep,c){
+ let x=await get(db,'SELECT * FROM sales_academy_progress WHERE marketer_id=? AND chapter_no=?',rep,c.chapter_no);
+ if(!x||x.chapter_version!==c.version){
+  await run(db,"INSERT INTO sales_academy_progress(marketer_id,chapter_no,chapter_version,audio_sent_at,audio_confirmed_at,question_idx,scores_json,passed_at,updated_at) VALUES(?,?,?,NULL,NULL,0,'[]',NULL,?) ON CONFLICT(marketer_id,chapter_no) DO UPDATE SET chapter_version=excluded.chapter_version,audio_sent_at=NULL,audio_confirmed_at=NULL,question_idx=0,scores_json='[]',passed_at=NULL,updated_at=excluded.updated_at",rep,c.chapter_no,c.version,Date.now());
+  x=await get(db,'SELECT * FROM sales_academy_progress WHERE marketer_id=? AND chapter_no=?',rep,c.chapter_no);
+ }return x;
+}
+const keys=n=>({inline_keyboard:[[{text:'✅ فایل را کامل گوش کردم',callback_data:'ac:listened:'+n}],[{text:'🔁 ارسال مجدد',callback_data:'ac:audio:'+n}]]});
+async function lesson(ctx,rep,c){
+ await call(ctx.env,'telegram','sendAudio',{chat_id:ctx.chat,audio:c.audio_file_id,caption:'🎧 درس '+c.chapter_no+': '+c.title});
+ await run(ctx.db,'UPDATE sales_academy_progress SET audio_sent_at=?,updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=?',Date.now(),Date.now(),rep,c.chapter_no,c.version);
+ await ctx.say('پس از گوش دادن فایل، شنیدن کامل را تأیید کن. تلگرام پخش کامل را تأیید نمی‌کند؛ مدت فایل باید سپری شود و ارزیابی وویسی تعیین‌کننده قبولی است.',{reply_markup:keys(c.chapter_no)});
+}
+async function question(ctx,c,idx){
+ const qs=parse(c.questions_json),q=qs[idx];if(!q)return;
+ await ctx.say('🎭 چالش '+(idx+1)+' از '+qs.length+'\nمشتری می‌گوید:\n«'+q.customer+'»\n\n🎤 با وویس فارسی ۱۰ تا ۱۸۰ ثانیه‌ای، مثل بازاریاب حرفه‌ای پاسخ بده. نمره صرفاً بر اساس پاسخ و منبع فصل است.');
+}
+export async function academyStart(ctx,rep){
+ const g=await academyGate(ctx.db,rep);
+ if(!g.required){await ctx.say('🎓 هنوز هیچ فصل آموزشی تأیید و منتشر نشده است.');return g}
+ if(g.passed){await ctx.say('🏆 همه '+g.total+' فصل منتشرشده را با موفقیت گذراندی. /next آزاد است.');return g}
+ const c=g.chapter,p=await progress(ctx.db,rep,c);
+ await ctx.say('🎓 آکادمی آینه — فصل '+(g.completed+1)+' از '+g.total+'\n'+c.title+'\n📚 منبع: '+c.source_title+'\n🎧 '+Math.ceil(c.audio_duration/60)+' دقیقه صوت\n🎤 '+parse(c.questions_json).length+' سؤال صوتی\n✅ شرط قبولی میانگین ۷۰٪ است. تا قبولی همه فصل‌ها، دریافت شماره بسته است.');
+ if(p.audio_confirmed_at)await question(ctx,c,p.question_idx);
+ else if(!p.audio_sent_at)await lesson(ctx,rep,c);
+ else await ctx.say('آماده تأیید گوش‌دادن هستی؟',{reply_markup:keys(c.chapter_no)});
+ return g;
+}
+export async function academyCallback(ctx,q){
+ if(ctx.p!=='telegram'||!q.data?.startsWith('ac:'))return false;
+ await call(ctx.env,'telegram','answerCallbackQuery',{callback_query_id:q.id}).catch(()=>{});
+ const chat=String(q.message?.chat?.id||q.from?.id||'');
+ const rep=await get(ctx.db,'SELECT l.marketer_id FROM sales_call_bot_links l JOIN marketers m ON m.id=l.marketer_id WHERE l.chat_id=? AND m.active=1',chat);
+ if(!rep)return true;
+ ctx.chat=chat;ctx.say=(text,extra={})=>call(ctx.env,'telegram','sendMessage',{chat_id:chat,text,...extra});
+ const [_,action,id]=q.data.split(':');
+ if(action==='open'){await academyStart(ctx,rep.marketer_id);return true}
+ const g=await academyGate(ctx.db,rep.marketer_id);
+ if(!g.required||g.passed){await academyStart(ctx,rep.marketer_id);return true}
+ const c=g.chapter;
+ if(Number(id)!==c.chapter_no){await ctx.say('این فصل هنوز باز نیست. /academy');return true}
+ const p=await progress(ctx.db,rep.marketer_id,c);
+ if(action==='audio'){await lesson(ctx,rep.marketer_id,c);return true}
+ if(action==='listened'){
+  if(!p.audio_sent_at){await lesson(ctx,rep.marketer_id,c);return true}
+  const wait=c.audio_duration*1000-(Date.now()-p.audio_sent_at);
+  if(wait>0){await ctx.say('⏳ هنوز '+Math.ceil(wait/60000)+' دقیقه از مدت آموزش باقی است.');return true}
+  await run(ctx.db,'UPDATE sales_academy_progress SET audio_confirmed_at=?,updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND audio_confirmed_at IS NULL',Date.now(),Date.now(),rep.marketer_id,c.chapter_no,c.version);
+  await ctx.say('✅ آموزش تأیید شد؛ آزمون موقعیتی شروع می‌شود.');
+  await question(ctx,c,p.question_idx);return true;
+ }
+ return true;
+}
+export function parseGrade(raw){
+ const text=String(raw||'').trim();let j;
+ try{j=JSON.parse(text)}catch{const a=text.indexOf('{'),b=text.lastIndexOf('}');must(a>=0&&b>a,'خروجی ارزیاب JSON معتبر ندارد',502);j=JSON.parse(text.slice(a,b+1))}
+ must(typeof j.transcript==='string'&&j.transcript.trim().length>=10,'متن قابل ارزیابی در وویس نیست',502);
+ must(Number.isFinite(Number(j.score))&&Number(j.score)>=0&&Number(j.score)<=100,'امتیاز معتبر نیست',502);
+ must(typeof j.feedback==='string'&&j.feedback.trim().length>=5,'بازخورد معتبر نیست',502);
+ return {transcript:cut(j.transcript,4000),score:Math.round(Number(j.score)),feedback:cut(j.feedback,1200),missed:cut(j.missed,700),better_answer:cut(j.better_answer,1100)};
+}
+async function assess(ctx,rep,c,p,entry,media){
+ const {db,env}=ctx;let tmp='',sent=false;
+ try{
+  must(env.KIE_API_KEY&&env.KV,'سرویس KIE یا فضای صوت فعال نیست',503);
+  const f=await call(env,'telegram','getFile',{file_id:media.file_id});
+  must(Number(f.file_size||0)<=8*1024*1024,'فایل بیشتر از ۸ مگابایت است',413);
+  const response=await fetch('https://api.telegram.org/file/bot'+env.TELEGRAM_BOT_TOKEN+'/'+f.file_path,{signal:AbortSignal.timeout(16000)});
+  must(response.ok,'دریافت فایل صوتی ناموفق بود',502);
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  must(bytes.length>=1000&&bytes.length<=8*1024*1024,'حجم فایل نامعتبر است',413);
+  tmp='sales-call-temp:'+crypto.randomUUID().replace(/-/g,'')+crypto.randomUUID().replace(/-/g,'');
+  await env.KV.put(tmp,bytes,{expirationTtl:1800,metadata:{mime:media.mime_type||'audio/ogg'}});
+  const q=parse(c.questions_json)[p.question_idx];
+  const prompt=['فایل صوتی پاسخ فروشنده به سؤال مشتری است. ابتدا متن فارسی دقیق را پیاده کن. سپس ONLY بر اساس متن منبع و معیارهای تعیین‌شده نمره بده.',
+   'به لهجه، جنسیت، سن یا خوش‌صدایی امتیاز نده. پاسخ درست با عبارات متفاوت پذیرفته است؛ هیچ اطلاعاتی اختراع نکن.',
+   'منبع: '+c.source_title,'متن درس: '+c.source_text,'سؤال مشتری: '+q.customer,'پاسخ مرجع: '+q.ideal_answer,'معیارها: '+q.criteria.join('؛ '),
+   'نمره ۰ تا ۱۰۰ با اوزان صحت محتوا ۵۰، پاسخ به اعتراض ۳۰، جمع‌بندی و اقدام بعدی ۲۰.',
+   'فقط JSON معتبر با کلیدهای transcript,score,feedback,missed,better_answer بده.'].join('\n');
+  const claimed=await run(db,"UPDATE sales_academy_answers SET status='submitted' WHERE id=? AND status='received'",entry.id);
+  must(claimed.meta?.changes===1,'فایل قبلاً ارسال شده',409);sent=true;
+  const url=(env.APP_ORIGIN||ctx.origin)+'/api/sales-audio/'+tmp.slice(16);
+  const r=await fetch('https://api.kie.ai/gemini-3-pro/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({stream:false,messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}]}),signal:AbortSignal.timeout(60000)});
+  const j=await r.json().catch(()=>({}));
+  must(r.ok&&!j.error,'KIE پاسخ ارزیابی معتبر نداد',502);
+  const v=j.choices?.[0]?.message?.content;
+  const grade=parseGrade(typeof v==='string'?v:Array.isArray(v)?v.map(x=>x.text||'').join(''):'');
+  await run(db,"UPDATE sales_academy_answers SET status='success',score=?,transcript=?,feedback=?,finished_at=? WHERE id=? AND status='submitted'",grade.score,grade.transcript,grade.feedback,Date.now(),entry.id);
+  const now=await get(db,'SELECT * FROM sales_academy_progress WHERE marketer_id=? AND chapter_no=?',rep,c.chapter_no);
+  if(!now||now.chapter_version!==c.version||now.question_idx!==p.question_idx){await ctx.say('این پاسخ ارزیابی شد اما فصل تغییر کرده است؛ نتیجه فقط در سوابق نگه داشته شد.');return}
+  const scores=parse(now.scores_json);scores.push(grade.score);
+  const total=parse(c.questions_json).length,done=scores.length>=total,avg=done?Math.round(scores.reduce((a,b)=>a+b,0)/total):null,passed=done&&avg>=PASS_SCORE;
+  const updated=await run(db,'UPDATE sales_academy_progress SET question_idx=?,scores_json=?,passed_at=?,updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND question_idx=?',p.question_idx+1,JSON.stringify(scores),passed?Date.now():null,Date.now(),rep,c.chapter_no,c.version,p.question_idx);
+  if(!updated.meta?.changes)return;
+  await ctx.say('📊 امتیاز سؤال '+(p.question_idx+1)+': '+grade.score+'/۱۰۰\n🎤 متن پاسخ: '+grade.transcript.slice(0,600)+'\n📝 ارزیابی: '+grade.feedback+'\n⚠️ نکات جاافتاده: '+grade.missed+'\n💡 پاسخ بهتر: '+grade.better_answer);
+  if(!done){await question(ctx,c,p.question_idx+1);return}
+  if(passed){await ctx.say('🏆 میانگین فصل '+avg+'٪؛ قبول شدی و فصل بعد آزاد شد!');await academyStart(ctx,rep)}
+  else{
+   await run(db,"UPDATE sales_academy_progress SET question_idx=0,scores_json='[]',audio_sent_at=NULL,audio_confirmed_at=NULL,updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=?",Date.now(),rep,c.chapter_no,c.version);
+   await ctx.say('📉 میانگین '+avg+'٪ کمتر از ۷۰ است. درس را دوباره گوش کن و در سه چالش بعدی شرکت کن. سوابق قبلی حفظ شده‌اند.',{reply_markup:{inline_keyboard:[[{text:'🔁 شروع دوباره آموزش',callback_data:'ac:open'}]]}});
+  }
+ }catch(e){
+  await run(db,'UPDATE sales_academy_answers SET status=?,error_code=?,finished_at=? WHERE id=?',sent?'uncertain':'failed',cut(e.message,140),Date.now(),entry.id).catch(()=>{});
+  await ctx.say((sent?'⚠️ وضعیت درخواست KIE نامشخص است و برای جلوگیری از هزینه دوباره، خودکار تکرار نمی‌شود.':'⚠️ پردازش صوت قبل از درخواست KIE متوقف شد.')+'\nشناسه: '+entry.id.slice(0,8)+'\n'+cut(e.message,140)).catch(()=>{});
+ }finally{if(tmp)await env.KV.delete(tmp).catch(()=>{})}
+}
+export async function academyMessage(ctx,m,text,rep){
+ if(text==='/academy'||text==='/training'){await academyStart(ctx,rep);return true}
+ const media=sound(m);if(!media)return false;
+ const g=await academyGate(ctx.db,rep);if(!g.required||g.passed)return false;
+ const c=g.chapter,p=await progress(ctx.db,rep,c);
+ if(!p.audio_confirmed_at){await ctx.say('اول آموزش این فصل را گوش کن و تأیید بزن. /academy');return true}
+ must(Number(media.duration)>=10&&Number(media.duration)<=180,'وویس باید بین ۱۰ و ۱۸۰ ثانیه باشد',400);
+ const unique=media.file_unique_id||media.file_id;
+ if(await get(ctx.db,'SELECT id FROM sales_academy_answers WHERE marketer_id=? AND telegram_file_unique_id=?',rep,unique)){await ctx.say('وویس تکراری است. پاسخ جدید ضبط کن.');return true}
+ if(await get(ctx.db,"SELECT id FROM sales_academy_answers WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND question_idx=? AND status IN ('received','submitted','uncertain') LIMIT 1",rep,c.chapter_no,c.version,p.question_idx)){await ctx.say('⏳ نتیجه ارزیابی فعلی هنوز مشخص نشده است؛ فایل تازه ارسال نکن.');return true}
+ const entry={id:uid()};
+ await run(ctx.db,"INSERT INTO sales_academy_answers(id,marketer_id,chapter_no,chapter_version,question_idx,telegram_file_unique_id,status,created_at) VALUES(?,?,?,?,?,?,'received',?)",entry.id,rep,c.chapter_no,c.version,p.question_idx,unique,Date.now());
+ await ctx.say('🎙 وویس ثبت شد. در حال تبدیل صوت به متن و امتیازدهی بر اساس محتوای فصل هستم.');
+ const work=assess(ctx,rep,c,p,entry,media);if(ctx.hasExec)ctx.wait(work);else await work;
+ return true;
+}
+export async function academyAdminAudio(ctx,m){
+ const a=sound(m);if(ctx.p!=='telegram'||!ctx.owner||!a)return false;
+ const match=/^\/academy_audio\s+(\d{1,2})$/.exec(String(m.caption||'').trim());if(!match)return false;
+ try{await setChapterAudio(ctx.db,Number(match[1]),a.file_id,Number(a.duration));await ctx.say('✅ فایل فصل ثبت شد. برای جلوگیری از انتشار ناخواسته، فصل فعلاً غیرفعال است.')}
+ catch(e){await ctx.say('⚠️ '+cut(e.message,160))}
+ return true;
+}
+export async function adminAcademyReport(db){
+ const chapters=await all(db,'SELECT chapter_no,title,version,published FROM sales_academy_chapters ORDER BY chapter_no');
+ const progress=await all(db,'SELECT p.marketer_id,m.name,p.chapter_no,p.question_idx,p.scores_json,p.passed_at FROM sales_academy_progress p JOIN marketers m ON m.id=p.marketer_id ORDER BY p.updated_at DESC');
+ const answers=await all(db,'SELECT marketer_id,chapter_no,question_idx,status,score,feedback,created_at FROM sales_academy_answers ORDER BY created_at DESC LIMIT 150');
+ return {chapters,progress:progress.map(x=>({...x,scores:parse(x.scores_json),scores_json:undefined})),answers};
+}
