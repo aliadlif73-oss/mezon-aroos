@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeChapter,parseGrade,PASS_SCORE,extractAcademyGrade} from '../worker/sales-academy.js';
+import {normalizeChapter,parseGrade,PASS_SCORE,extractAcademyGrade,uploadAcademyAudio,requestAcademyGrade} from '../worker/sales-academy.js';
 const sample={
  chapter_no:1,title:'فصل شناخت مشتری مزون',
  source_title:'منبع آموزشی مورد تأیید مدیر',
@@ -46,4 +46,23 @@ test('KIE grade response accepts structured content and rejects provider errors'
  assert.throws(()=>extractAcademyGrade(wrap('not valid JSON')));
  assert.throws(()=>extractAcademyGrade(wrap({...grade,score:null})));
  assert.throws(()=>extractAcademyGrade({choices:[{message:{content:JSON.stringify(grade)},finish_reason:'length'}]}));
+});
+
+test('academy sends typed Telegram audio through KIE upload and documented chat format',async()=>{
+ const env={KIE_API_KEY:'test-only'};
+ const audioUrl='https://tempfile.redpandaai.co/test/voice.ogg';
+ const url=await uploadAcademyAudio(env,new Uint8Array([1,2,3]),'audio/ogg; codecs=opus',async(u,opt)=>{
+  assert.equal(u,'https://kieai.redpandaai.co/api/file-stream-upload');
+  assert.match(opt.body.get('file').name,/\.ogg$/);assert.equal(opt.body.get('file').type,'audio/ogg');
+  return Response.json({success:true,code:200,data:{downloadUrl:audioUrl}});
+ });
+ assert.equal(url,audioUrl);
+ const grade={transcript:'سلام، وقت شما بخیر. برای معرفی تماس گرفتم.',score:82,feedback:'پاسخ مناسب و محترمانه است',missed:'',better_answer:''};let completed=false;
+ const result=await requestAcademyGrade(env,url,'test',async(u,opt)=>{
+  assert.equal(u,'https://api.kie.ai/gemini-3.1-pro/v1/chat/completions');
+  const p=JSON.parse(opt.body);assert.equal(p.stream,false);assert.equal(p.messages[0].content[1].image_url.url,audioUrl);assert.equal(p.response_format,undefined);
+  return Response.json({choices:[{message:{content:JSON.stringify(grade)},finish_reason:'stop'}]});
+ },()=>{completed=true});
+ assert.equal(result.score,82);assert.equal(completed,true);
+ await assert.rejects(requestAcademyGrade(env,url,'test',async()=>Response.json({code:400,msg:'unsupported format'})),/unsupported format/);
 });
