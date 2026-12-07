@@ -28,8 +28,22 @@ async function reload(){const [a,b,c]=await Promise.all([api('/api/sales/salons'
 function home(){selected=null;app.innerHTML=head('داشبورد بازاریاب','مزون جدید بساز، وضعیت پیگیری‌ها را به‌روز کن و لینک اختصاصی را تحویل بده.')+
  '<div class="kpis">'+[['مزون‌های من',mine.length],['در مذاکره',stats.stages.negotiation||0],['فروش',stats.stages.won||0],['پیگیری معوق',stats.followups||0]].map(x=>'<div class="kpi"><small>'+x[0]+'</small><b>'+n(x[1])+'</b></div>').join('')+'</div>'+
  '<div class="grid"><section class="card stack"><div class="flex"><h2>مزون‌های من</h2><button class="gold" id="new">+ ساخت مزون</button></div><div class="list">'+(mine.map(s=>'<div class="item"><div><strong>'+esc(s.name)+'</strong><small dir="ltr">'+esc(s.slug)+'</small><span class="badge '+(s.approved?'good':'pending')+'">'+(s.approved?'تأیید شده':'در انتظار تأیید')+'</span> <span class="badge">'+esc(names[s.stage]||'جدید')+'</span>'+(s.next_followup_at?'<div class="muted">پیگیری '+fmt(s.next_followup_at)+'</div>':'')+'</div><div class="actions"><button class="open" data-slug="'+esc(s.slug)+'">جزئیات</button><a class="button" target="_blank" rel="noopener" href="/s/'+encodeURIComponent(s.slug)+'">صفحه</a></div></div>').join('')||'<p class="muted">هنوز مزونی ثبت نشده است.</p>')+'</div></section>'+
- '<div class="stack"><section class="card stack"><h2>قیف فروش شخصی</h2>'+Object.entries(names).map(([k,v])=>'<div class="flex"><span>'+v+'</span><strong>'+n(stats.stages[k]||0)+'</strong></div>').join('')+'<p class="notice">صفحه جدید با اعتبار تصویری که ادمین برای حساب تو تعیین کرده بلافاصله فعال می‌شود. برای لینک ربات، تأیید جداگانه مدیر لازم است.</p></section>'+pricingCard()+'</div></div>';
- $('#new').onclick=showNew;document.querySelectorAll('.open').forEach(btn=>btn.onclick=()=>open(btn.dataset.slug))}
+ '<div class="stack">'+voiceCard()+'<section class="card stack"><h2>قیف فروش شخصی</h2>'+Object.entries(names).map(([k,v])=>'<div class="flex"><span>'+v+'</span><strong>'+n(stats.stages[k]||0)+'</strong></div>').join('')+'<p class="notice">صفحه جدید با اعتبار تصویری که ادمین برای حساب تو تعیین کرده بلافاصله فعال می‌شود. برای لینک ربات، تأیید جداگانه مدیر لازم است.</p></section>'+pricingCard()+'</div></div>';
+ $('#voice-connect').onclick=()=>action($('#voice-connect'),async()=>{const r=await api('/api/sales/voice-link',{});$('#voice-result').innerHTML='<a href="'+esc(r.link)+'" target="_blank" rel="noopener">باز کردن بات خصوصی تحلیل تماس</a><p class="muted">این لینک فقط برای حساب تلگرام بازاریاب است؛ ۲۴ ساعت اعتبار دارد.</p>';});$('#voice-refresh').onclick=()=>loadVoiceCalls();loadVoiceCalls().catch(e=>toast(e.message,true));$('#new').onclick=showNew;document.querySelectorAll('.open').forEach(btn=>btn.onclick=()=>open(btn.dataset.slug))}
+
+
+function voiceCard(){
+ return '<section class="card stack"><h2>🎧 تحلیل مکالمات تلفنی</h2><p class="muted">تماس را ضبط و فایل را در بات تلگرام خصوصی بفرست؛ تحلیل فارسی، خلاصه فروش و متن کامل در بات و پنل ثبت می‌شود. از قانونی‌بودن ضبط و اطلاع مشتری مطمئن شو.</p><div class="actions"><button id="voice-connect" class="gold">اتصال به بات تلگرام</button><button id="voice-refresh">نمایش گزارش‌های اخیر</button></div><div id="voice-result" class="preview" aria-live="polite"></div><div class="list" id="voice-list"></div></section>';
+}
+async function loadVoiceCalls(){
+ if(!$('#voice-list'))return;
+ const [status,data]=await Promise.all([api('/api/sales/voice-status'),api('/api/sales/calls')]);
+ $('#voice-result').textContent=status.connected?'✅ حساب تلگرام بازاریاب متصل است.':'هنوز ربات فروش تلفنی به تلگرام متصل نشده است.';
+ $('#voice-list').innerHTML=(data.calls||[]).slice(0,8).map(x=>{
+  let a={};try{a=JSON.parse(x.analysis||'{}')}catch{}
+  return '<div class="item" style="display:block"><div class="flex"><strong>'+esc(x.salon_name||'مزون بدون نام')+'</strong><span class="badge '+(x.status==='success'?'good':'pending')+'">'+esc(a.status||x.status)+'</span></div><small>'+fmt(x.created_at)+'</small>'+(a.summary?'<p class="muted">'+esc(a.summary)+'</p>':'')+(a.next_action?'<small>اقدام بعدی: '+esc(a.next_action)+'</small>':'')+'</div>';
+ }).join('')||'<p class="muted">هنوز مکالمه‌ای ثبت نشده است.</p>';
+}
 
 function pricingCard(){
  if(!pricing)return '';
