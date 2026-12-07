@@ -610,6 +610,21 @@ function marketersCard(){
    return el('div',{class:'salon'},[
     el('div',{class:'grow'},[h('strong',u.name),h('small','نام کاربری: '+u.username+' — '+fa(u.salons)+' مزون · '+fa(u.demos)+' دمو · '+fa(u.negotiating)+' مذاکره · '+fa(u.won)+' فروش ثبت‌شده')]),
     badge(on?'فعال':'غیرفعال',on?'ok':'danger'),
+    badge(u.telegram_connected?'تلگرام متصل':'تلگرام متصل نیست',u.telegram_connected?'ok':'muted'),
+    el('button',{class:'btn btn--primary btn--sm',type:'button',text:'ساخت لینک ربات تلگرام',onclick:act(function(){
+     return api('/api/sales/admin/telegram-link',{id:u.id}).then(function(r){
+      var v='لینک اتصال اختصاصی ربات بازاریاب «'+u.name+'»:\n'+r.link+'\n\nلینک یک‌بارمصرف و تا ۲۴ ساعت معتبر است. پس از اتصال، در تلگرام /academy را برای آموزش و آزمون بزنید.';
+      secret.style.display='block';
+      secret.replaceChildren(
+       h('b','لینک اختصاصی تلگرام برای '+u.name+' — حتماً فقط به همین بازاریاب بفرست'),
+       el('a',{href:r.link,target:'_blank',rel:'noopener',text:'بازکردن ربات تلگرام بازاریاب'}),
+       el('pre',{style:'white-space:pre-wrap;overflow-wrap:anywhere;direction:ltr;text-align:left',text:r.link}),
+       el('button',{class:'btn btn--soft btn--sm',type:'button',text:'کپی لینک تلگرام',onclick:function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(r.link).then(function(){toast('لینک کپی شد')}).catch(function(){toast('لطفاً لینک را دستی کپی کن',true)})}else toast('لطفاً لینک را دستی کپی کن',true)}}),
+       el('p',{class:'muted',text:'این لینک ۲۴ ساعت اعتبار دارد. ساخت لینک جدید، لینک استفاده‌نشده قبلی را باطل می‌کند؛ حساب تلگرام از قبل متصل‌شده قطع نمی‌شود.'}));
+      secret.scrollIntoView({behavior:'smooth',block:'nearest'});
+     });
+    })}),
+
     el('button',{class:'btn btn--soft btn--sm',type:'button',text:'اعتبار اولیه: '+fa(u.initial_credits||10)+' عکس',onclick:act(function(){
      var v=prompt('تعداد اعتبار اولیه هر مزون جدید برای '+u.name+' (۱ تا ۵۰۰)',String(u.initial_credits||10));
      if(v===null)return;
