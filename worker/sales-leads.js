@@ -64,7 +64,10 @@ export async function claimLead(db,marketerId){
 }
 export const keyboard=(active=true,leadId='')=>({inline_keyboard:active?[
  [{text:'📝 ثبت گزارش کوتاه',callback_data:'sl:note:'+leadId.slice(0,8)},{text:'📵 پاسخ نداد',callback_data:'sl:noanswer:'+leadId.slice(0,8)}],
- [{text:'❌ شماره اشتباه',callback_data:'sl:invalid:'+leadId.slice(0,8)},{text:'⏭ شماره بعدی',callback_data:'sl:next'}]
+ [{text:'🤔 نیاز به فکر کردن',callback_data:'sf:r:thinking:'+leadId.slice(0,8)},{text:'⏰ بعداً تماس بگیرید',callback_data:'sf:r:callback:'+leadId.slice(0,8)}],
+ [{text:'📆 درخواست دمو',callback_data:'sf:r:demo:'+leadId.slice(0,8)},{text:'✅ فروش موفق',callback_data:'sf:c:won:'+leadId.slice(0,8)}],
+ [{text:'❌ علاقه ندارد',callback_data:'sf:c:lost:'+leadId.slice(0,8)},{text:'🚫 شماره اشتباه',callback_data:'sl:invalid:'+leadId.slice(0,8)}],
+ [{text:'⏭ دریافت شماره بعدی (پس از ثبت نتیجه)',callback_data:'sl:next'}]
 ]:[[{text:'📞 دریافت شماره بعدی',callback_data:'sl:next'}]]});
 export const recordedKeyboard=leadId=>outcomeKeys(leadId);
 export async function sendLead(ctx,lead,reused=false){
