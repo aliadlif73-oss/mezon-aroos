@@ -27,12 +27,17 @@ export async function saveChapter(db,input){
  await run(db,"INSERT INTO sales_academy_chapters(chapter_no,title,source_title,source_text,audio_file_id,audio_duration,questions_json,published,version,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chapter_no) DO UPDATE SET title=excluded.title,source_title=excluded.source_title,source_text=excluded.source_text,audio_file_id=excluded.audio_file_id,audio_duration=excluded.audio_duration,questions_json=excluded.questions_json,published=excluded.published,version=excluded.version,updated_at=excluded.updated_at",x.chapter_no,x.title,x.source_title,x.source_text,file,x.audio_duration,JSON.stringify(x.questions),x.published?1:0,version,now);
  return {chapter_no:x.chapter_no,version,published:x.published,audio_ready:!!file,questions:x.questions.length};
 }
-export async function setChapterAudio(db,n,file,duration){
+export async function setChapterAudio(db,n,file,duration,autoPublish=false){
  must(Number.isInteger(n)&&n>=1&&n<=30&&/^[\w-]{12,300}$/.test(file),'شماره فصل یا فایل صوتی معتبر نیست',400);
  must(Number.isInteger(duration)&&duration>=30&&duration<=3600,'مدت فایل باید بین ۳۰ تا ۳۶۰۰ ثانیه باشد',400);
- const r=await run(db,'UPDATE sales_academy_chapters SET audio_file_id=?,audio_duration=?,published=0,version=version+1,updated_at=? WHERE chapter_no=?',file,duration,Date.now(),n);
- must(r.meta?.changes===1,'ابتدا متن و سؤالات فصل را ثبت کن',404);
- return {chapter_no:n,audio_ready:true,published:false};
+ const chapter=await get(db,'SELECT source_text,questions_json FROM sales_academy_chapters WHERE chapter_no=?',n);
+ must(chapter,'ابتدا متن و سؤالات فصل را ثبت کن',404);
+ const questions=parse(chapter.questions_json);
+ must(!autoPublish||(chapter.source_text?.trim().length>=120&&[2,3].includes(questions.length)),'متن یا سؤالات این فصل کامل نیست؛ انتشار ممکن نیست',409);
+ const published=autoPublish?1:0;
+ const r=await run(db,'UPDATE sales_academy_chapters SET audio_file_id=?,audio_duration=?,published=?,version=version+1,updated_at=? WHERE chapter_no=?',file,duration,published,Date.now(),n);
+ must(r.meta?.changes===1,'فصل یافت نشد',404);
+ return {chapter_no:n,audio_ready:true,published:!!published};
 }
 export async function adminChapters(db){
  return (await all(db,'SELECT * FROM sales_academy_chapters ORDER BY chapter_no')).map(x=>({...x,questions:parse(x.questions_json),questions_json:undefined,audio_file_id:x.audio_file_id?'SET':null}));
