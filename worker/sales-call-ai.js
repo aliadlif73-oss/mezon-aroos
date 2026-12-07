@@ -2,7 +2,7 @@
 import {hash,token,uid,must} from './domain.js';
 import {call} from './telegram.js';
 import {notifyOwner} from './alerts.js';
-import {activeForBot,recordReceived,receiveNext,saveLeadNote,keyboard} from './sales-leads.js';
+import {activeForBot,recordReceived,receiveNext,saveLeadNote,keyboard,recordedKeyboard} from './sales-leads.js';
 const one=(db,sql,...a)=>db.prepare(sql).bind(...a).first();
 const run=(db,sql,...a)=>db.prepare(sql).bind(...a).run();
 const all=async(db,sql,...a)=>(await db.prepare(sql).bind(...a).all()).results;
@@ -111,7 +111,7 @@ async function receive(ctx,m,rep){
  const inserted=await run(ctx.db,"INSERT OR IGNORE INTO sales_call_reports(id,marketer_id,chat_id,telegram_message_id,telegram_file_unique_id,status,duration_seconds,salon_name,phone_lead_id,created_at) VALUES(?,?,?,?,?,'received',?,?,?,?)",entry.id,rep.marketer_id,ctx.chat,m.message_id,fileUnique,Math.round(Number(media.duration)||0),name,active.id,now);
  if(!inserted.meta.changes){await ctx.say('فایل تکراری ثبت نشد.');return}
  await recordReceived(ctx.db,rep.marketer_id,active.id);
- await ctx.say('📋 فایل برای «'+active.salon_name+'» ثبت شد. گزارش دستی را اگر نیاز است از قبل ثبت کن. برای دریافت سرنخ جدید:',{reply_markup:keyboard(false)});
+ await ctx.say('📋 فایل برای «'+active.salon_name+'» ثبت شد. می‌توانی همین‌جا توضیح کوتاه بنویسی یا شماره بعدی را بگیری:',{reply_markup:recordedKeyboard(active.id)});
  await ctx.say('🎙 فایل ثبت شد: '+entry.id.slice(0,8)+'\nدر حال تبدیل گفتار به متن و تحلیل. برای هر فایل فقط یک درخواست پولی مجاز است.');
  if(ctx.hasExec)ctx.wait(processFile(ctx,entry,media));else await processFile(ctx,entry,media);
 }
