@@ -20,6 +20,7 @@ import {subOf} from './manager.js';
 import {registerHTML} from './register.js';
 import {salesApi} from './sales.js';
 import {salesAudioFile} from './sales-call-ai.js';
+import {transcribeAcademyAudio,gradeAcademyTranscript} from './sales-academy.js';
 import {salesHTML} from './sales-ui.js';
 import {salesLeadsAdminHTML} from './sales-leads-ui.js';
 import {owner} from './server.js';
@@ -59,6 +60,15 @@ export default {
  async fetch(request,env,ctx){try{const u=new URL(request.url);
   if(u.pathname==='/api/health'){try{await env.DB.prepare('SELECT 1').first();return Response.json({ok:true})}catch(e){console.error('health',e&&e.message);return Response.json({ok:false},{status:503})}}
   if(u.pathname==='/api/internal/webhook'){must(request.method==='POST','متد مجاز نیست',405);must(env.JOB_TOKEN&&request.headers.get('Authorization')==='Bearer '+env.JOB_TOKEN,'دسترسی مجاز نیست',403);return Response.json(await setWebhook(env,env.APP_ORIGIN||u.origin));}
+  if(u.pathname==='/api/internal/academy-check'){
+   must(request.method==='POST','متد مجاز نیست',405);
+   must(env.JOB_TOKEN&&request.headers.get('Authorization')==='Bearer '+env.JOB_TOKEN,'دسترسی مجاز نیست',403);
+   must(Number(request.headers.get('Content-Length'))>0&&Number(request.headers.get('Content-Length'))<=512*1024,'حجم تست نامعتبر است',413);
+   const bytes=new Uint8Array(await request.arrayBuffer());must(bytes.length<=512*1024,'حجم تست نامعتبر است',413);
+   const transcript=await transcribeAcademyAudio(env,bytes);
+   const grade=await gradeAcademyTranscript(env,transcript,'این تست فنی با صوت مصنوعی است. بررسی کن گوینده سلام و وقت بخیر می‌گوید. فقط JSON با transcript,score (عدد ۰ تا ۱۰۰),feedback,missed,better_answer بده.');
+   return Response.json({ok:true,transcript,score:grade.score},{headers:{'Cache-Control':'no-store'}});
+  }
   if(u.pathname==='/api/internal/ai-check'){must(request.method==='POST','متد مجاز نیست',405);must(env.JOB_TOKEN&&request.headers.get('Authorization')==='Bearer '+env.JOB_TOKEN,'دسترسی مجاز نیست',403);return Response.json(await aiCheck(env),{headers:{'Cache-Control':'no-store'}});}
   if(u.pathname==='/api/internal/tick'){must(request.method==='POST','متد مجاز نیست',405);must(env.JOB_TOKEN&&request.headers.get('Authorization')==='Bearer '+env.JOB_TOKEN,'دسترسی مجاز نیست',403);return Response.json(await tick(env,u.origin));}
   if(u.pathname==='/api/telegram/webhook'){const r=await webhook(request,env,ctx);processSoon(env,env.APP_ORIGIN||u.origin,ctx);return r}
