@@ -61,7 +61,7 @@ const keys=n=>({inline_keyboard:[[{text:'✅ فایل را کامل گوش کر�
 async function lesson(ctx,rep,c){
  await call(ctx.env,'telegram','sendAudio',{chat_id:ctx.chat,audio:c.audio_file_id,caption:'🎧 درس '+c.chapter_no+': '+c.title});
  await run(ctx.db,'UPDATE sales_academy_progress SET audio_sent_at=?,updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=?',Date.now(),Date.now(),rep,c.chapter_no,c.version);
- await ctx.say('پس از گوش دادن فایل، شنیدن کامل را تأیید کن. تلگرام پخش کامل را تأیید نمی‌کند؛ مدت فایل باید سپری شود و ارزیابی وویسی تعیین‌کننده قبولی است.',{reply_markup:keys(c.chapter_no)});
+ await ctx.say('پس از گوش دادن کامل فایل، با هر سرعت پخش دلخواه، دکمه تأیید را بزن. آزمون وویسی میزان یادگیری و قبولی تو را مشخص می‌کند.',{reply_markup:keys(c.chapter_no)});
 }
 async function question(ctx,c,idx){
  const qs=parse(c.questions_json),q=qs[idx];if(!q)return;
@@ -102,8 +102,7 @@ export async function academyCallback(ctx,q){
  if(action==='audio'){await lesson(ctx,rep.marketer_id,c);return true}
  if(action==='listened'){
   if(!p.audio_sent_at){await lesson(ctx,rep.marketer_id,c);return true}
-  const wait=c.audio_duration*1000-(Date.now()-p.audio_sent_at);
-  if(wait>0){await ctx.say('⏳ هنوز '+Math.ceil(wait/60000)+' دقیقه از مدت آموزش باقی است.');return true}
+  // Telegram does not expose playback progress or speed to bots. The voice exam is the learning gate.
   await run(ctx.db,'UPDATE sales_academy_progress SET audio_confirmed_at=?,updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND audio_confirmed_at IS NULL',Date.now(),Date.now(),rep.marketer_id,c.chapter_no,c.version);
   await ctx.say('✅ آموزش تأیید شد؛ آزمون موقعیتی شروع می‌شود.');
   await question(ctx,c,p.question_idx);return true;
