@@ -9,7 +9,7 @@ import {normalizeDressPhoto} from './dress-background.js';
 import {makeSalesVoiceLink,voiceLinkState,adminCalls,repCalls} from './sales-call-ai.js';
 import {importPhoneLeads,adminLeadList,leadCounts} from './sales-leads.js';
 import {followupStats,leadHistory} from './sales-followups.js';
-import {saveChapter,adminChapters,adminAcademyReport,academyGate} from './sales-academy.js';
+import {saveChapter,adminChapters,adminAcademyReport,academyGate,draftChapterQuestions} from './sales-academy.js';
 import {PLAN_MONTHS,addPlanMonths,subscriptionState} from './subscriptions.js';
 
 const enc=new TextEncoder();
@@ -111,6 +111,7 @@ export async function salesApi(req,env){
  }
  const body=async()=>req.json().catch(()=>({}));
  if(p==='/api/sales/admin/academy/chapters'&&req.method==='GET'){await owner(req,env);return J({chapters:await adminChapters(db)});}
+ if(p==='/api/sales/admin/academy/draft-questions'&&post){await owner(req,env);return J(await draftChapterQuestions(env,await body()));}
  if(p==='/api/sales/admin/academy/chapter'&&post){await owner(req,env);return J(await saveChapter(db,await body()));}
  if(p==='/api/sales/admin/academy/report'&&req.method==='GET'){await owner(req,env);return J(await adminAcademyReport(db));}
  if(p==='/api/sales/admin/phone-leads/history'&&req.method==='GET'){await owner(req,env);return J(await leadHistory(db,String(u.searchParams.get('id')||'')));}
