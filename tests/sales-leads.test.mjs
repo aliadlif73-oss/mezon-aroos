@@ -41,3 +41,5 @@ test('admin upload is a protected separate owner-only route and uses scoped sale
  const index=readFileSync(new URL('../worker/index.js',import.meta.url),'utf8');
  assert.match(index,/await owner\(request,env\)/);
 });
+
+test('standalone admin page embeds syntactically valid client-side JS',()=>{const match=salesLeadsAdminHTML.match(/<script>([\s\S]*?)<\/script>/);assert(match);assert.doesNotThrow(()=>new Function(match[1]));});
