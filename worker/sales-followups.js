@@ -14,6 +14,14 @@ const outcomes=['won','lost','invalid'];
 const safe=s=>String(s||'').trim().slice(0,500);
 export const followupLabel={no_answer:'پاسخ نداد',thinking:'فرصت برای تصمیم‌گیری',busy:'الان فرصت ندارند',demo:'ارسال دمو و پیگیری',callback:'درخواست تماس مجدد',other:'سایر'};
 export const outcomeLabel={won:'فروش موفق',lost:'عدم تمایل قطعی',invalid:'شماره اشتباه'};
+export const followupGuidance={
+ no_answer:'پیشنهاد داخلی: یک روز کاری بعد تماس بگیر؛ این فقط پیشنهاد است، نه زمانی که مشتری تأیید کرده.',
+ thinking:'اگر مشتری زمان نداده، پیشنهاد داخلی ۳ روز بعد است؛ اول از مشتری بپرس چه روز و ساعتی برای تصمیم‌گیری مناسب‌تر است.',
+ busy:'از مخاطب ساعت مناسبش را بپرس؛ زمان انتخابی خودت را به‌عنوان توافق مشتری ثبت نکن.',
+ demo:'بعد از ارسال لینک یا فایل دمو، زمان پیگیری را با مشتری هماهنگ کن.',
+ callback:'زمان درخواست‌شده توسط مشتری را دقیق وارد کن، نه یک زمان فرضی.',
+ other:'علت و زمان پیگیری را در گزارش کوتاه تماس ثبت کن.'
+};
 export const whenLabel=(ms)=>ms?fmtDate.format(ms):'نامشخص';
 export function defaultFollowupTime(days,hour,now=nowMs()){
  const local=new Date(now+OFFSET),day=Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate());
@@ -74,12 +82,12 @@ export const followupKeys=id=>({inline_keyboard:[
 export async function scheduleFollowup(db,marketerId,leadId,reason,due,now=nowMs()){
  must(validReason.includes(reason),'علت پیگیری نامعتبر است',400);
  must(Number.isFinite(due)&&due>=now+5*60000&&due<=now+120*86400000,'زمان پیگیری نامعتبر است',400);
- const lead=await get(db,"SELECT id,status FROM sales_phone_leads WHERE id=? AND assigned_marketer_id=? AND status IN ('active','awaiting_outcome')",leadId,marketerId);
+ const lead=await get(db,"SELECT id,status FROM sales_phone_leads WHERE id=? AND assigned_marketer_id=? AND status IN ('active','awaiting_outcome','followup')",leadId,marketerId);
  must(lead,'این پرونده بسته شده یا به بازاریاب دیگری تعلق دارد',409);
- const result=await run(db,"UPDATE sales_phone_leads SET status='followup',last_outcome=?,followup_reason=?,next_followup_at=?,reminder_sent_at=NULL,completed_at=?,updated_at=? WHERE id=? AND assigned_marketer_id=? AND status IN ('active','awaiting_outcome')",reason,reason,due,now,now,leadId,marketerId);
+ const result=await run(db,"UPDATE sales_phone_leads SET status='followup',last_outcome=?,followup_reason=?,next_followup_at=?,reminder_sent_at=NULL,completed_at=?,updated_at=? WHERE id=? AND assigned_marketer_id=? AND status IN ('active','awaiting_outcome','followup')",reason,reason,due,now,now,leadId,marketerId);
  must(result.meta?.changes===1,'امکان ذخیره پیگیری وجود ندارد',409);
  await run(db,'UPDATE sales_call_bot_links SET awaiting_lead_id=NULL,awaiting_action=\'\' WHERE marketer_id=?',marketerId);
- await addHistory(db,leadId,marketerId,'followup_scheduled',followupLabel[reason],due,now);
+ await addHistory(db,leadId,marketerId,lead.status==='followup'?'followup_rescheduled':'followup_scheduled',followupLabel[reason],due,now);
  return {due,reason};
 }
 export async function closeLead(db,marketerId,leadId,outcome,now=nowMs()){
@@ -102,9 +110,9 @@ export const outcomeKeys=id=>({inline_keyboard:[
  [{text:'🚫 شماره اشتباه',callback_data:'sf:c:invalid:'+id.slice(0,8)},{text:'📝 گزارش کوتاه',callback_data:'sl:note:'+id.slice(0,8)}]
 ]});
 export async function showFollowupQueue(ctx,marketerId,now=nowMs()){
- const leads=await all(ctx.db,"SELECT salon_name,contact_name,phone,next_followup_at,followup_reason FROM sales_phone_leads WHERE assigned_marketer_id=? AND status='followup' ORDER BY next_followup_at ASC LIMIT 15",marketerId);
+ const leads=await all(ctx.db,"SELECT id,salon_name,contact_name,phone,next_followup_at,followup_reason FROM sales_phone_leads WHERE assigned_marketer_id=? AND status='followup' ORDER BY next_followup_at ASC LIMIT 15",marketerId);
  if(!leads.length){await ctx.say('✅ هیچ پیگیری برنامه‌ریزی‌شده‌ای باقی نمانده است.');return}
- await ctx.say('📅 برنامه پیگیری شما (۱۵ مورد اول):\n\n'+leads.map((x,i)=>(i+1)+'. '+x.salon_name+' | '+x.phone+'\n'+(x.next_followup_at<=now?'🔴 معوق: ':'⏰ ')+whenLabel(x.next_followup_at)+' | '+(followupLabel[x.followup_reason]||'پیگیری')).join('\n\n')+'\n\n/next برای گرفتن شماره بعدی؛ پیگیری‌های سررسیدشده اولویت دارند.');
+ await ctx.say('📅 برنامه پیگیری شما (۱۵ مورد اول):\n\n'+leads.map((x,i)=>(i+1)+'. '+x.salon_name+' | '+x.phone+'\n'+(x.next_followup_at<=now?'🔴 معوق: ':'⏰ ')+whenLabel(x.next_followup_at)+' | '+(followupLabel[x.followup_reason]||'پیگیری')).join('\n\n')+'\n\n/next برای گرفتن شماره بعدی؛ پیگیری‌های سررسیدشده اولویت دارند.',{reply_markup:{inline_keyboard:[...leads.slice(0,12).map(x=>[{text:'📅 تغییر موعد '+x.salon_name.slice(0,21),callback_data:'sf:reschedule:'+x.id.slice(0,8)}]),[{text:'📞 تماس با پیگیری‌های سررسیدشده',callback_data:'sl:next'}]]}});
 }
 export async function followupStats(db,marketerId='',now=nowMs()){
  const where=marketerId?' AND assigned_marketer_id=?':'';
@@ -121,7 +129,7 @@ export async function tickSalesFollowups(env,now=nowMs()){
   const result=await run(env.DB,"UPDATE sales_phone_leads SET reminder_sent_at=? WHERE id=? AND status='followup' AND next_followup_at=? AND reminder_sent_at IS NULL",now,x.id,x.next_followup_at);
   if(!result.meta?.changes)continue;
   try{
-   await call(env,'telegram','sendMessage',{chat_id:x.chat_id,text:'⏰ موعد پیگیری مزون رسید!\n🏬 '+x.salon_name+'\n👤 '+(x.contact_name||'نامشخص')+'\n📱 '+x.phone+'\n📅 '+whenLabel(x.next_followup_at)+'\n📌 '+(followupLabel[x.followup_reason]||'پیگیری')+(x.short_report?'\n📝 گزارش قبلی: '+x.short_report.slice(0,240):'')+'\n\n/next را بزن؛ این پرونده در صف اولویت دارد.',reply_markup:{inline_keyboard:[[{text:'📞 دریافت پیگیری سررسیدشده',callback_data:'sl:next'}]]}});
+   await call(env,'telegram','sendMessage',{chat_id:x.chat_id,text:'⏰ موعد پیگیری مزون رسید!\n🏬 '+x.salon_name+'\n👤 '+(x.contact_name||'نامشخص')+'\n📱 '+x.phone+'\n📅 '+whenLabel(x.next_followup_at)+'\n📌 '+(followupLabel[x.followup_reason]||'پیگیری')+(x.short_report?'\n📝 گزارش قبلی: '+x.short_report.slice(0,240):'')+'\n\n/next را بزن؛ این پرونده در صف اولویت دارد.',reply_markup:{inline_keyboard:[[{text:'📞 دریافت پیگیری',callback_data:'sl:next'},{text:'📅 تغییر موعد',callback_data:'sf:reschedule:'+x.id.slice(0,8)}]]}});
    sent++;
    await addHistory(env.DB,x.id,x.assigned_marketer_id,'reminder_sent','یادآوری پیگیری برای بازاریاب ارسال شد',x.next_followup_at,now).catch(()=>{});
   }catch(e){

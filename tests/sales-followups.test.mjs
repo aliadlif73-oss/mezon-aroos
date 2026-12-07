@@ -1,7 +1,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseFollowupTime,defaultFollowupTime,whenLabel,followupKeys,outcomeKeys,followupLabel,scheduleFollowup} from '../worker/sales-followups.js';
+import {parseFollowupTime,defaultFollowupTime,whenLabel,followupKeys,outcomeKeys,followupLabel,followupGuidance,scheduleFollowup} from '../worker/sales-followups.js';
 import {readFileSync} from 'node:fs';
 test('explicit Tehran follow-up dates accept Jalali and Gregorian without guessing',()=>{
  const now=Date.UTC(2026,11,7,9);
@@ -36,4 +36,18 @@ test('new schema tracks scheduled followups and all contact history',()=>{
  assert.match(telegram,/handleFollowupCallback/);
  const server=readFileSync(new URL('../worker/server.js',import.meta.url),'utf8');
  assert.match(server,/tickSalesFollowups\(env\)/);
+});
+
+test('followup reminders and queue support direct rescheduling of owned leads',()=>{
+ const source=readFileSync(new URL('../worker/sales-followups.js',import.meta.url),'utf8');
+ const bot=readFileSync(new URL('../worker/sales-leads.js',import.meta.url),'utf8');
+ assert.match(source,/sf:reschedule:/);
+ assert.match(source,/followup_rescheduled/);
+ assert.match(source,/status IN \('active','awaiting_outcome','followup'\)/);
+ assert.match(bot,/action==='reschedule'/);
+ assert.match(bot,/pending\.awaiting_lead_id/);
+ assert.match(bot,/status IN \('active','awaiting_outcome','followup'\)/);
+ assert.match(bot,/تغییر موعد پیگیری/);
+ assert.match(followupGuidance.thinking,/۳ روز/);
+ assert.match(followupGuidance.no_answer,/یک روز/);
 });
