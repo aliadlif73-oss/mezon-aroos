@@ -7,6 +7,7 @@ import {newLinkCode} from './telegram.js';
 import {normalizeDressSizes} from './dress-sizes.js';
 import {normalizeDressPhoto} from './dress-background.js';
 import {makeSalesVoiceLink,voiceLinkState,adminCalls,repCalls} from './sales-call-ai.js';
+import {importPhoneLeads,adminLeadList,leadCounts} from './sales-leads.js';
 import {PLAN_MONTHS,addPlanMonths,subscriptionState} from './subscriptions.js';
 
 const enc=new TextEncoder();
@@ -107,6 +108,8 @@ export async function salesApi(req,env){
   must(Number(req.headers.get('content-length')||0)<6000000,'فایل یا درخواست بزرگ‌تر از حد مجاز است',413);
  }
  const body=async()=>req.json().catch(()=>({}));
+ if(p==='/api/sales/admin/phone-leads'&&req.method==='GET'){await owner(req,env);return J({leads:await adminLeadList(db),counts:await leadCounts(db),marketers:await many(db,'SELECT id,name,username FROM marketers WHERE active=1 ORDER BY name')});}
+ if(p==='/api/sales/admin/phone-leads/import'&&post){await owner(req,env);const b=await body();return J(await importPhoneLeads(db,String(b.marketer_id||''),b.leads));}
  if(p==='/api/sales/admin/calls'&&req.method==='GET'){await owner(req,env);return J({calls:await adminCalls(db,60)});}
  if(p==='/api/sales/admin'&&req.method==='GET'){
   await owner(req,env);
@@ -222,6 +225,7 @@ export async function salesApi(req,env){
  const rep=await requireActor(req,env);
  if(p==='/api/sales/voice-link'&&post){return J(await makeSalesVoiceLink(db,rep,env));}
  if(p==='/api/sales/voice-status'&&req.method==='GET'){return J(await voiceLinkState(db,rep));}
+ if(p==='/api/sales/leads/stats'&&req.method==='GET'){return J({counts:await leadCounts(db,rep.id)});}
  if(p==='/api/sales/calls'&&req.method==='GET'){return J({calls:await repCalls(db,rep)});}
  if(p==='/api/sales/pricing'&&req.method==='GET'){
   return J(displayPricing(await priceConfig(db)));

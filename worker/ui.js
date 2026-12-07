@@ -624,7 +624,7 @@ function marketersCard(){
   }));if(!(d.users||[]).length)rows.append(h('p','هنوز بازاریابی ساخته نشده است.','muted'));
  })}
  root.append(h('h2','مدیریت بازاریاب‌ها'),h('p','بازاریاب فقط مزون‌های خودش و مشتریان همان مزون را به‌صورت فقط‌خواندنی می‌بیند؛ به حساب مالی، مشتریان سایر مزون‌ها، تنظیمات هوش مصنوعی یا ادمین دسترسی ندارد.','lead'),
- el('a',{class:'btn btn--ghost',href:'/sales',target:'_blank',rel:'noopener',text:'مشاهده صفحه ورود بازاریاب'}),el('div',{class:'team__add'},[name,user,password]),create,secret,h('h3','کاربران بازاریابی'),rows);
+ el('a',{class:'btn btn--ghost',href:'/sales',target:'_blank',rel:'noopener',text:'مشاهده صفحه ورود بازاریاب'}),el('a',{class:'btn btn--primary',href:'/sales/leads',target:'_blank',rel:'noopener',text:'مدیریت بانک شماره‌ها و تماس‌ها'}),el('div',{class:'team__add'},[name,user,password]),create,secret,h('h3','کاربران بازاریابی'),rows);
  load().catch(function(e){rows.append(h('p',e.message,'notice notice--warn'))});
  return root;
 }

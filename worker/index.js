@@ -21,6 +21,8 @@ import {registerHTML} from './register.js';
 import {salesApi} from './sales.js';
 import {salesAudioFile} from './sales-call-ai.js';
 import {salesHTML} from './sales-ui.js';
+import {salesLeadsAdminHTML} from './sales-leads-ui.js';
+import {owner} from './server.js';
 const htmlHeaders={'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",'Permissions-Policy':'camera=(self), geolocation=(), microphone=()'};
 // Only real pages are served the app shell; everything else is a 404, never a blank app page.
 const pages=[/^\/admin\/?$/,/^\/admin\/[a-z0-9-]{1,64}\/?$/,/^\/s\/[a-z0-9-]{1,64}\/?$/,/^\/i\/[a-z0-9-]{1,64}\/?$/,/^\/p\/[a-f0-9]{32}\/?$/,/^\/m\/[a-f0-9]{32}\/?$/,/^\/signin-with-chatgpt(\/.*)?$/];
@@ -64,6 +66,7 @@ export default {
   {const match=/^\/api\/sales-audio\/([a-f0-9]{64})$/.exec(u.pathname);if(match)return await salesAudioFile(request,env,match[1]);}
   if(u.pathname.startsWith('/api/sales/'))return await salesApi(request,env);
   if(u.pathname.startsWith('/api/'))return await api(request,env);
+  if(u.pathname==='/sales/leads'||u.pathname==='/sales/leads/'){await owner(request,env);return new Response(salesLeadsAdminHTML,{headers:htmlHeaders});}
   if(u.pathname==='/sales'||u.pathname==='/sales/')return new Response(salesHTML,{headers:htmlHeaders});
   if(u.pathname==='/favicon.svg')return new Response(favicon,{headers:{'Content-Type':'image/svg+xml','Cache-Control':'public,max-age=86400'}});
   if(u.pathname.startsWith('/fonts/')){const f=fontResponse(u.pathname.slice(7));if(f)return f;}

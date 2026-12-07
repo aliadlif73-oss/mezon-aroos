@@ -2,6 +2,7 @@
 import {hash,token,uid,must} from './domain.js';
 import {call} from './telegram.js';
 import {notifyOwner} from './alerts.js';
+import {activeForBot,recordReceived,receiveNext,saveLeadNote,keyboard,recordedKeyboard} from './sales-leads.js';
 const one=(db,sql,...a)=>db.prepare(sql).bind(...a).first();
 const run=(db,sql,...a)=>db.prepare(sql).bind(...a).run();
 const all=async(db,sql,...a)=>(await db.prepare(sql).bind(...a).all()).results;
@@ -34,7 +35,7 @@ async function pair(ctx,s){
  const another=await one(ctx.db,'SELECT marketer_id FROM sales_call_bot_links WHERE chat_id=?',ctx.chat);
  must(!another||another.marketer_id===a.marketer_id,'این تلگرام به حساب دیگری وصل است',403);
  await run(ctx.db,'UPDATE sales_call_bot_links SET chat_id=?,linked_at=?,code_hash=NULL,expires_at=NULL WHERE marketer_id=? AND code_hash=?',ctx.chat,Date.now(),a.marketer_id,h);
- await ctx.say('✅ حساب فروش آینه وصل شد. فایل ضبط مکالمه را به صورت Voice یا Audio یا M4A/MP3 بفرستید. در کپشن نام مزون را بنویسید.\n\n/calls تماس‌های اخیر\n/daily گزارش روزانه\n/transcript شناسه متن کامل\n\nقبل از ضبط، مشتری را مطلع کنید و مجوز قانونی لازم را بگیرید.');
+ await ctx.say('✅ حساب فروش آینه وصل شد. برای دریافت مشتری روی دکمه زیر بزن؛ کارت نام و شماره مزون می‌آید و می‌توانی تماس بگیری. بعد فایل ضبط و گزارش کوتاه را بفرست.\n\n/calls تماس‌های اخیر\n/daily گزارش روزانه\n/transcript شناسه متن کامل\n\nقبل از ضبط، مشتری را مطلع کنید و مجوز قانونی لازم را بگیرید.',{reply_markup:keyboard(false)});
 }
 export function normalizeAI(raw){
  const s=String(raw||'').replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'').trim();
@@ -82,8 +83,8 @@ async function processFile(ctx,entry,media){
   const response=await kie(env,url);
   await run(db,"UPDATE sales_call_reports SET status='success',transcript=?,analysis=?,credits_consumed=?,finished_at=? WHERE id=?",response.transcript,JSON.stringify(response.analysis),response.credits,Date.now(),entry.id);
   const a=response.analysis;
-  await ctx.say(('✅ تحلیل تماس: '+(entry.salon_name||'مزون نامشخص')+'\nشماره: '+entry.id.slice(0,8)+'\nوضعیت: '+a.status+'\nخلاصه: '+a.summary+'\nاعتراض‌ها: '+a.objections.join('، ')+'\nاقدام: '+a.next_action+'\nزمان پیگیری: '+a.follow_up+'\nبازخورد بازاریاب: '+a.marketer_feedback+'\n\nمتن کامل: /transcript '+entry.id.slice(0,8)).slice(0,3900)).catch(()=>{});
-  await notifyOwner(env,{kind:'sales',level:'good',text:'🎧 تماس فروش «'+crop(entry.salon_name||'نامشخص',70)+'»\nبازاریاب: '+crop(entry.marketer_name,90)+'\nوضعیت: '+a.status+'\n'+crop(a.summary,650)+'\nاقدام: '+crop(a.next_action,180)}).catch(()=>{});
+  await ctx.say(('✅ تحلیل تماس: '+(entry.salon_name||'مزون نامشخص')+'\nمخاطب: '+(entry.contact_name||'نامشخص')+'\nشماره تماس: '+(entry.phone||'نامشخص')+'\nشناسه گزارش: '+entry.id.slice(0,8)+'\nوضعیت: '+a.status+'\nخلاصه: '+a.summary+'\nاعتراض‌ها: '+a.objections.join('، ')+'\nاقدام: '+a.next_action+'\nزمان پیگیری: '+a.follow_up+'\nبازخورد بازاریاب: '+a.marketer_feedback+'\n\nمتن کامل: /transcript '+entry.id.slice(0,8)).slice(0,3900)).catch(()=>{});
+  await notifyOwner(env,{kind:'sales',level:'good',text:'🎧 تماس فروش «'+crop(entry.salon_name||'نامشخص',70)+'»\nمخاطب: '+crop(entry.contact_name||'نامشخص',70)+'\nشماره: '+crop(entry.phone||'نامشخص',20)+'\nبازاریاب: '+crop(entry.marketer_name,90)+'\nوضعیت: '+a.status+'\n'+crop(a.summary,650)+'\nاقدام: '+crop(a.next_action,180)}).catch(()=>{});
  }catch(e){
   const reason=crop(e.message||'ERROR',120);
   await run(db,"UPDATE sales_call_reports SET status=?,error_code=?,finished_at=? WHERE id=?",submitted?'uncertain':'failed',reason,Date.now(),entry.id).catch(()=>{});
@@ -103,10 +104,14 @@ async function receive(ctx,m,rep){
  const maxDay=Math.min(100,Math.max(1,Number(ctx.env.SALES_CALL_DAILY_LIMIT)||40));
  const maxMonth=Math.min(1500,Math.max(1,Number(ctx.env.SALES_CALL_MONTH_LIMIT)||500));
  must(day<maxDay&&month<maxMonth,'سقف تحلیل تماس پر شده است؛ فقط مدیر آینه می‌تواند سقف را افزایش دهد',429);
- const name=crop((m.caption||'').replace(/^مزون[:：\s]*/,'').trim(),100);
- const entry={id:uid(),marketer_id:rep.marketer_id,marketer_name:rep.name,salon_name:name};
- const inserted=await run(ctx.db,"INSERT OR IGNORE INTO sales_call_reports(id,marketer_id,chat_id,telegram_message_id,telegram_file_unique_id,status,duration_seconds,salon_name,created_at) VALUES(?,?,?,?,?,'received',?,?,?)",entry.id,rep.marketer_id,ctx.chat,m.message_id,fileUnique,Math.round(Number(media.duration)||0),name,now);
+ const active=await activeForBot(ctx,rep.marketer_id);
+ must(active,'اول «دریافت شماره» را بزن و پرونده مزون را باز کن؛ فایل بدون پرونده قابل ثبت نیست',409);
+ const name=active.salon_name;
+ const entry={id:uid(),marketer_id:rep.marketer_id,marketer_name:rep.name,salon_name:name,phone_lead_id:active.id,phone:active.phone,contact_name:active.contact_name};
+ const inserted=await run(ctx.db,"INSERT OR IGNORE INTO sales_call_reports(id,marketer_id,chat_id,telegram_message_id,telegram_file_unique_id,status,duration_seconds,salon_name,phone_lead_id,created_at) VALUES(?,?,?,?,?,'received',?,?,?,?)",entry.id,rep.marketer_id,ctx.chat,m.message_id,fileUnique,Math.round(Number(media.duration)||0),name,active.id,now);
  if(!inserted.meta.changes){await ctx.say('فایل تکراری ثبت نشد.');return}
+ await recordReceived(ctx.db,rep.marketer_id,active.id);
+ await ctx.say('📋 فایل برای «'+active.salon_name+'» ثبت شد. می‌توانی همین‌جا توضیح کوتاه بنویسی یا شماره بعدی را بگیری:',{reply_markup:recordedKeyboard(active.id)});
  await ctx.say('🎙 فایل ثبت شد: '+entry.id.slice(0,8)+'\nدر حال تبدیل گفتار به متن و تحلیل. برای هر فایل فقط یک درخواست پولی مجاز است.');
  if(ctx.hasExec)ctx.wait(processFile(ctx,entry,media));else await processFile(ctx,entry,media);
 }
@@ -136,12 +141,14 @@ export async function salesVoiceMessage(ctx,m,textIn){
  const rep=await one(ctx.db,'SELECT l.marketer_id,m.name FROM sales_call_bot_links l JOIN marketers m ON m.id=l.marketer_id WHERE l.chat_id=? AND m.active=1',ctx.chat);
  if(!rep)return false;
  if(ctx.hasExec)ctx.wait(maintainSalesCalls(ctx.db).catch(()=>{}));
- if(textIn==='/start'||textIn==='/help'){await ctx.say('🎧 بات فروش آینه\nفایل تماس را بفرستید؛ نام مزون را در کپشن قرار دهید.\n/calls گزارش‌های اخیر\n/daily آمار امروز\n/transcript شناسه نمایش متن کامل\n\nقبل از ضبط، مشتری را مطلع کنید.');return true}
+ if(textIn==='/start'||textIn==='/help'){await ctx.say('🎧 بات فروش آینه\nاز دکمه دریافت شماره، مخاطب را انتخاب کن؛ کارت مخاطب برای تماس می‌آید. بعد فایل صوتی و گزارش کوتاه را ثبت کن.\n/next دریافت شماره\n/calls گزارش‌های اخیر\n/daily آمار امروز\n/transcript شناسه نمایش متن کامل\n\nقبل از ضبط، مشتری را مطلع کن.',{reply_markup:keyboard(false)});return true}
+ if(textIn==='/next'){await receiveNext(ctx,rep.marketer_id);return true}
  if(textIn==='/calls'){await recent(ctx,rep);return true}
  if(textIn==='/daily'){await daily(ctx,rep);return true}
  if(textIn.startsWith('/transcript')){await transcript(ctx,rep,textIn.split(/\s+/)[1]||'');return true}
  if(audioOf(m)){await receive(ctx,m,rep);return true}
- await ctx.say('فایل ضبط تماس را به صورت Audio، Voice یا M4A/MP3 بفرستید.');
+ if(textIn&&!textIn.startsWith('/')&&await saveLeadNote(ctx,rep,textIn))return true;
+ await ctx.say('برای شروع «دریافت شماره» را بزن. بعد از تماس، فایل صوتی و گزارش دستی را بفرست.',{reply_markup:keyboard(false)});
  return true;
 }
 export async function ownerSalesReport(ctx){
@@ -160,5 +167,5 @@ export async function maintainSalesCalls(db,now=Date.now()){
  await run(db,"UPDATE sales_call_reports SET status='uncertain',error_code='stale_processing',finished_at=? WHERE status IN ('received','submitted') AND created_at<?",now,now-20*60000);
  await run(db,'DELETE FROM sales_call_reports WHERE created_at<?',now-30*86400000);
 }
-export const adminCalls=(db,limit=60)=>all(db,'SELECT c.id,c.created_at,c.status,c.salon_name,c.duration_seconds,c.transcript,c.analysis,c.error_code,c.credits_consumed,m.name marketer FROM sales_call_reports c JOIN marketers m ON m.id=c.marketer_id ORDER BY c.created_at DESC LIMIT ?',Math.min(100,limit));
-export const repCalls=(db,rep)=>all(db,'SELECT id,created_at,status,salon_name,duration_seconds,analysis,error_code FROM sales_call_reports WHERE marketer_id=? ORDER BY created_at DESC LIMIT 40',rep.id);
+export const adminCalls=(db,limit=60)=>all(db,'SELECT c.id,c.created_at,c.status,c.salon_name,c.duration_seconds,c.transcript,c.analysis,c.error_code,c.credits_consumed,m.name marketer,l.phone,l.contact_name,l.city,l.short_report,l.last_outcome FROM sales_call_reports c JOIN marketers m ON m.id=c.marketer_id LEFT JOIN sales_phone_leads l ON l.id=c.phone_lead_id ORDER BY c.created_at DESC LIMIT ?',Math.min(100,limit));
+export const repCalls=(db,rep)=>all(db,'SELECT c.id,c.created_at,c.status,c.salon_name,c.duration_seconds,c.analysis,c.error_code,l.phone,l.contact_name,l.city,l.short_report,l.last_outcome FROM sales_call_reports c LEFT JOIN sales_phone_leads l ON l.id=c.phone_lead_id WHERE c.marketer_id=? ORDER BY c.created_at DESC LIMIT 40',rep.id);

@@ -41,7 +41,7 @@ async function loadVoiceCalls(){
  $('#voice-result').textContent=status.connected?'✅ حساب تلگرام بازاریاب متصل است.':'هنوز ربات فروش تلفنی به تلگرام متصل نشده است.';
  $('#voice-list').innerHTML=(data.calls||[]).slice(0,8).map(x=>{
   let a={};try{a=JSON.parse(x.analysis||'{}')}catch{}
-  return '<div class="item" style="display:block"><div class="flex"><strong>'+esc(x.salon_name||'مزون بدون نام')+'</strong><span class="badge '+(x.status==='success'?'good':'pending')+'">'+esc(a.status||x.status)+'</span></div><small>'+fmt(x.created_at)+'</small>'+(a.summary?'<p class="muted">'+esc(a.summary)+'</p>':'')+(a.next_action?'<small>اقدام بعدی: '+esc(a.next_action)+'</small>':'')+'</div>';
+  return '<div class="item" style="display:block"><div class="flex"><strong>'+esc(x.salon_name||'مزون بدون نام')+'</strong><span class="badge '+(x.status==='success'?'good':'pending')+'">'+esc(a.status||x.status)+'</span></div><small>'+esc(x.contact_name||'مخاطب نامشخص')+' — '+esc(x.phone||'بدون شماره')+' — '+fmt(x.created_at)+'</small>'+(x.short_report?'<p class="muted">گزارش بازاریاب: '+esc(x.short_report)+'</p>':'')+(a.summary?'<p class="muted">تحلیل هوش مصنوعی: '+esc(a.summary)+'</p>':'')+(a.next_action?'<small>اقدام بعدی: '+esc(a.next_action)+'</small>':'')+'</div>';
  }).join('')||'<p class="muted">هنوز مکالمه‌ای ثبت نشده است.</p>';
 }
 
