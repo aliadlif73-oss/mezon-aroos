@@ -2,7 +2,8 @@
 import {hash,token,uid,must} from './domain.js';
 import {call} from './telegram.js';
 import {notifyOwner} from './alerts.js';
-import {activeForBot,recordReceived,receiveNext,saveLeadNote,keyboard,recordedKeyboard} from './sales-leads.js';
+import {activeForBot,recordReceived,receiveNext,saveLeadNote,handleFollowupText,keyboard,recordedKeyboard} from './sales-leads.js';
+import {showFollowupQueue,showCurrentHistory,followupStats} from './sales-followups.js';
 const one=(db,sql,...a)=>db.prepare(sql).bind(...a).first();
 const run=(db,sql,...a)=>db.prepare(sql).bind(...a).run();
 const all=async(db,sql,...a)=>(await db.prepare(sql).bind(...a).all()).results;
@@ -111,7 +112,7 @@ async function receive(ctx,m,rep){
  const inserted=await run(ctx.db,"INSERT OR IGNORE INTO sales_call_reports(id,marketer_id,chat_id,telegram_message_id,telegram_file_unique_id,status,duration_seconds,salon_name,phone_lead_id,created_at) VALUES(?,?,?,?,?,'received',?,?,?,?)",entry.id,rep.marketer_id,ctx.chat,m.message_id,fileUnique,Math.round(Number(media.duration)||0),name,active.id,now);
  if(!inserted.meta.changes){await ctx.say('فایل تکراری ثبت نشد.');return}
  await recordReceived(ctx.db,rep.marketer_id,active.id);
- await ctx.say('📋 فایل برای «'+active.salon_name+'» ثبت شد. می‌توانی همین‌جا توضیح کوتاه بنویسی یا شماره بعدی را بگیری:',{reply_markup:recordedKeyboard(active.id)});
+ await ctx.say('📋 فایل برای «'+active.salon_name+'» ثبت شد. حالا نتیجه تماس را انتخاب کن؛ اگر پیگیری لازم است، تاریخ و ساعت را مشخص کن. بدون ثبت نتیجه شماره بعدی داده نمی‌شود.',{reply_markup:recordedKeyboard(active.id)});
  await ctx.say('🎙 فایل ثبت شد: '+entry.id.slice(0,8)+'\nدر حال تبدیل گفتار به متن و تحلیل. برای هر فایل فقط یک درخواست پولی مجاز است.');
  if(ctx.hasExec)ctx.wait(processFile(ctx,entry,media));else await processFile(ctx,entry,media);
 }
@@ -121,11 +122,12 @@ async function recent(ctx,rep){
 }
 async function daily(ctx,rep){
  const d=await all(ctx.db,'SELECT status,COUNT(*) n,COALESCE(SUM(duration_seconds),0) secs FROM sales_call_reports WHERE marketer_id=? AND created_at>=? GROUP BY status',rep.marketer_id,Date.now()-86400000);
+ const fstats=await followupStats(ctx.db,rep.marketer_id);
  const analyzed=await all(ctx.db,"SELECT analysis FROM sales_call_reports WHERE marketer_id=? AND status='success' AND created_at>=?",rep.marketer_id,Date.now()-86400000);
  const scores={warm:0,follow:0,demo:0},problems=new Map();
  for(const row of analyzed){let t={};try{t=JSON.parse(row.analysis||'{}')}catch{}if(t.status==='گرم')scores.warm++;if(t.status==='پیگیری')scores.follow++;if(t.demo_requested)scores.demo++;for(const ob of t.objections||[]){const key=crop(ob,90);problems.set(key,(problems.get(key)||0)+1)}}
  const common=[...problems.entries()].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>k+' ('+fa(v)+')').join('، ');
- await ctx.say('📊 آمار ۲۴ ساعت اخیر\nفایل‌های ارسال‌شده: '+fa(d.reduce((n,x)=>n+x.n,0))+'\nتحلیل کامل: '+fa(d.find(x=>x.status==='success')?.n||0)+'\nمدت فایل‌ها: '+fa(Math.round(d.reduce((n,x)=>n+x.secs,0)/60))+' دقیقه\nمشتری گرم: '+fa(scores.warm)+'\nنیازمند پیگیری: '+fa(scores.follow)+'\nدرخواست دمو: '+fa(scores.demo)+(common?'\nاعتراض‌های پرتکرار: '+common:'')+'\n\nتوجه: این آمار تعداد شماره‌گیری واقعی و تماس بی‌پاسخ نیست.');
+ await ctx.say('📊 آمار ۲۴ ساعت اخیر\nفایل‌های ارسال‌شده: '+fa(d.reduce((n,x)=>n+x.n,0))+'\nتحلیل کامل: '+fa(d.find(x=>x.status==='success')?.n||0)+'\nمدت فایل‌ها: '+fa(Math.round(d.reduce((n,x)=>n+x.secs,0)/60))+' دقیقه\nمشتری گرم: '+fa(scores.warm)+'\nنیازمند پیگیری: '+fa(scores.follow)+'\nدرخواست دمو: '+fa(scores.demo)+(common?'\nاعتراض‌های پرتکرار: '+common:'')+'\n\n📅 پیگیری‌های باز: '+fa(fstats.total)+' | معوق: '+fa(fstats.overdue)+' | ۲۴ ساعت آینده: '+fa(fstats.next_day)+'\n\nتوجه: این آمار تعداد شماره‌گیری واقعی و تماس بی‌پاسخ نیست.');
 }
 async function transcript(ctx,rep,id){
  must(/^[a-f0-9]{8}$/.test(id),'شناسه گزارش معتبر نیست');
@@ -141,19 +143,23 @@ export async function salesVoiceMessage(ctx,m,textIn){
  const rep=await one(ctx.db,'SELECT l.marketer_id,m.name FROM sales_call_bot_links l JOIN marketers m ON m.id=l.marketer_id WHERE l.chat_id=? AND m.active=1',ctx.chat);
  if(!rep)return false;
  if(ctx.hasExec)ctx.wait(maintainSalesCalls(ctx.db).catch(()=>{}));
- if(textIn==='/start'||textIn==='/help'){await ctx.say('🎧 بات فروش آینه\nاز دکمه دریافت شماره، مخاطب را انتخاب کن؛ کارت مخاطب برای تماس می‌آید. بعد فایل صوتی و گزارش کوتاه را ثبت کن.\n/next دریافت شماره\n/calls گزارش‌های اخیر\n/daily آمار امروز\n/transcript شناسه نمایش متن کامل\n\nقبل از ضبط، مشتری را مطلع کن.',{reply_markup:keyboard(false)});return true}
+ if(textIn==='/start'||textIn==='/help'){await ctx.say('🎧 بات فروش آینه\nاز دکمه دریافت شماره، مخاطب را انتخاب کن؛ کارت مخاطب برای تماس می‌آید. بعد فایل صوتی و گزارش کوتاه را ثبت کن.\n/next دریافت شماره\n/followups فهرست پیگیری‌ها\n/history تاریخچه پرونده فعلی\n/calls گزارش‌های اخیر\n/daily آمار امروز\n/transcript شناسه نمایش متن کامل\n\nقبل از ضبط، مشتری را مطلع کن.',{reply_markup:keyboard(false)});return true}
  if(textIn==='/next'){await receiveNext(ctx,rep.marketer_id);return true}
+ if(textIn==='/followups'){await showFollowupQueue(ctx,rep.marketer_id);return true}
+ if(textIn==='/history'){await showCurrentHistory(ctx,rep.marketer_id);return true}
  if(textIn==='/calls'){await recent(ctx,rep);return true}
  if(textIn==='/daily'){await daily(ctx,rep);return true}
  if(textIn.startsWith('/transcript')){await transcript(ctx,rep,textIn.split(/\s+/)[1]||'');return true}
  if(audioOf(m)){await receive(ctx,m,rep);return true}
+ if(textIn&&!textIn.startsWith('/')&&await handleFollowupText(ctx,rep,textIn))return true;
  if(textIn&&!textIn.startsWith('/')&&await saveLeadNote(ctx,rep,textIn))return true;
  await ctx.say('برای شروع «دریافت شماره» را بزن. بعد از تماس، فایل صوتی و گزارش دستی را بفرست.',{reply_markup:keyboard(false)});
  return true;
 }
 export async function ownerSalesReport(ctx){
+ const followups=await followupStats(ctx.db);
  const data=await all(ctx.db,"SELECT m.name marketer,COUNT(c.id) n,SUM(CASE WHEN c.status='success' THEN 1 ELSE 0 END) completed FROM marketers m LEFT JOIN sales_call_reports c ON c.marketer_id=m.id AND c.created_at>=? WHERE m.active=1 GROUP BY m.id ORDER BY n DESC LIMIT 15",Date.now()-86400000);
- await ctx.say('📊 فروش تلفنی — ۲۴ ساعت اخیر\n'+data.map(x=>x.marketer+': '+fa(x.n)+' فایل، '+fa(x.completed)+' تحلیل').join('\n')+'\n\nآمار فایل‌های ارسال‌شده است؛ نه کل تماس‌ها.');
+ await ctx.say('📊 فروش تلفنی — ۲۴ ساعت اخیر\n'+data.map(x=>x.marketer+': '+fa(x.n)+' فایل، '+fa(x.completed)+' تحلیل').join('\n')+'\n\n📅 پیگیری‌های باز: '+fa(followups.total)+' | معوق: '+fa(followups.overdue)+' | فردا: '+fa(followups.next_day)+'\n\nآمار فایل‌های ارسال‌شده است؛ نه کل تماس‌ها.');
 }
 export async function salesAudioFile(req,env,opaque){
  must(req.method==='GET'&&/^[a-f0-9]{64}$/.test(opaque),'فایل وجود ندارد',404);

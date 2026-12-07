@@ -72,6 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           npm install --no-save wrangler@4 >/dev/null 2>&1
+          # Provide a deterministic secret for scheduled reminders without requiring another GitHub secret.
+          # The high-entropy Cloudflare token is never transmitted to the public endpoint.
+          if [ -z "${JOB_TOKEN:-}" ]; then
+            JOB_TOKEN=$(printf '%s' "ayneh-cron-v1:${CLOUDFLARE_API_TOKEN}" | sha256sum | cut -d' ' -f1)
+            export JOB_TOKEN
+          fi
           for name in KIE_API_KEY OWNER_EMAIL OWNER_ID OWNER_PASSWORD OWNER_PASSWORD_HASH \
                       SESSION_SECRET JOB_TOKEN APP_ORIGIN TELEGRAM_BOT_TOKEN TELEGRAM_WEBHOOK_SECRET \
                       TELEGRAM_BOT_USERNAME MELIPAYAMAK_TOKEN MELIPAYAMAK_BODY_ID MELIPAYAMAK_OTP_BODY_ID BALE_BOT_TOKEN BALE_BOT_USERNAME; do
