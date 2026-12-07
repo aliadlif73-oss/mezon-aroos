@@ -116,7 +116,11 @@ async function recent(ctx,rep){
 }
 async function daily(ctx,rep){
  const d=await all(ctx.db,'SELECT status,COUNT(*) n,COALESCE(SUM(duration_seconds),0) secs FROM sales_call_reports WHERE marketer_id=? AND created_at>=? GROUP BY status',rep.marketer_id,Date.now()-86400000);
- await ctx.say('📊 آمار ۲۴ ساعت اخیر\nفایل‌های ارسال‌شده: '+fa(d.reduce((n,x)=>n+x.n,0))+'\nتحلیل کامل: '+fa(d.find(x=>x.status==='success')?.n||0)+'\nمدت فایل‌ها: '+fa(Math.round(d.reduce((n,x)=>n+x.secs,0)/60))+' دقیقه\n\nتوجه: این آمار تعداد شماره‌گیری واقعی و تماس بی‌پاسخ نیست.');
+ const analyzed=await all(ctx.db,"SELECT analysis FROM sales_call_reports WHERE marketer_id=? AND status='success' AND created_at>=?",rep.marketer_id,Date.now()-86400000);
+ const scores={warm:0,follow:0,demo:0},problems=new Map();
+ for(const row of analyzed){let t={};try{t=JSON.parse(row.analysis||'{}')}catch{}if(t.status==='گرم')scores.warm++;if(t.status==='پیگیری')scores.follow++;if(t.demo_requested)scores.demo++;for(const ob of t.objections||[]){const key=crop(ob,90);problems.set(key,(problems.get(key)||0)+1)}}
+ const common=[...problems.entries()].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>k+' ('+fa(v)+')').join('، ');
+ await ctx.say('📊 آمار ۲۴ ساعت اخیر\nفایل‌های ارسال‌شده: '+fa(d.reduce((n,x)=>n+x.n,0))+'\nتحلیل کامل: '+fa(d.find(x=>x.status==='success')?.n||0)+'\nمدت فایل‌ها: '+fa(Math.round(d.reduce((n,x)=>n+x.secs,0)/60))+' دقیقه\nمشتری گرم: '+fa(scores.warm)+'\nنیازمند پیگیری: '+fa(scores.follow)+'\nدرخواست دمو: '+fa(scores.demo)+(common?'\nاعتراض‌های پرتکرار: '+common:'')+'\n\nتوجه: این آمار تعداد شماره‌گیری واقعی و تماس بی‌پاسخ نیست.');
 }
 async function transcript(ctx,rep,id){
  must(/^[a-f0-9]{8}$/.test(id),'شناسه گزارش معتبر نیست');
