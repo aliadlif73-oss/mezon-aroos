@@ -63,6 +63,8 @@ GET `/api/sales/admin/academy/chapters`: مشاهده سؤالات و مشخصا
 
 GET `/api/sales/admin/academy/report`: عملکرد تک‌تک بازاریاب‌ها و سابقه امتیازها.
 
+POST `/api/sales/admin/academy/release-uncertain` با `{"answer_id":"شناسه کامل پاسخ"}`: فقط بعد از بررسی دستی مصرف KIE، پاسخ با وضعیت نامشخص را آزاد می‌کند تا بازاریاب فایل جدید بفرستد؛ ارسال خودکار پولی مجدد ندارد.
+
 GET `/api/sales/academy/status`: وضعیت قبولی بازاریاب بدون افشای پاسخ صحیح.
 
 ## نکات عملیاتی و امنیتی
