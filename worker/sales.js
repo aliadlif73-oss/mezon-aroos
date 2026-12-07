@@ -231,7 +231,7 @@ export async function salesApi(req,env){
  const rep=await requireActor(req,env);
  if(p==='/api/sales/voice-link'&&post){return J(await makeSalesVoiceLink(db,rep,env));}
  if(p==='/api/sales/voice-status'&&req.method==='GET'){return J(await voiceLinkState(db,rep));}
- if(p==='/api/sales/academy/status'&&req.method==='GET'){return J(await academyGate(db,rep.id));}
+ if(p==='/api/sales/academy/status'&&req.method==='GET'){const a=await academyGate(db,rep.id);return J({required:a.required,passed:a.passed,completed:a.completed,total:a.total,current_chapter:a.chapter?{number:a.chapter.chapter_no,title:a.chapter.title}:null});}
  if(p==='/api/sales/leads/history'&&req.method==='GET'){return J(await leadHistory(db,String(u.searchParams.get('id')||''),rep.id));}
  if(p==='/api/sales/leads/stats'&&req.method==='GET'){return J({counts:await leadCounts(db,rep.id),followups:await followupStats(db,rep.id)});}
  if(p==='/api/sales/calls'&&req.method==='GET'){return J({calls:await repCalls(db,rep)});}
