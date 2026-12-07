@@ -12,6 +12,10 @@ jobs:
       - name: Call /api/internal/tick
         env:
           JOB_TOKEN: ${{ secrets.JOB_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          if [ -z "$JOB_TOKEN" ]; then echo "JOB_TOKEN secret missing; skipping"; exit 0; fi
+          if [ -z "$JOB_TOKEN" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            JOB_TOKEN=$(printf '%s' "ayneh-cron-v1:${CLOUDFLARE_API_TOKEN}" | sha256sum | cut -d' ' -f1)
+          fi
+          if [ -z "$JOB_TOKEN" ]; then echo "No scheduler credential available; skipping"; exit 0; fi
           curl -fsS -m 60 -X POST -H "Authorization: Bearer $JOB_TOKEN" https://ayneh-mezon.site/api/internal/tick
