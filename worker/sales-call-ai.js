@@ -131,6 +131,7 @@ export async function salesVoiceMessage(ctx,m,textIn){
  if(match){await pair(ctx,match[1]);return true}
  const rep=await one(ctx.db,'SELECT l.marketer_id,m.name FROM sales_call_bot_links l JOIN marketers m ON m.id=l.marketer_id WHERE l.chat_id=? AND m.active=1',ctx.chat);
  if(!rep)return false;
+ if(ctx.hasExec)ctx.wait(maintainSalesCalls(ctx.db).catch(()=>{}));
  if(textIn==='/start'||textIn==='/help'){await ctx.say('🎧 بات فروش آینه\nفایل تماس را بفرستید؛ نام مزون را در کپشن قرار دهید.\n/calls گزارش‌های اخیر\n/daily آمار امروز\n/transcript شناسه نمایش متن کامل\n\nقبل از ضبط، مشتری را مطلع کنید.');return true}
  if(textIn==='/calls'){await recent(ctx,rep);return true}
  if(textIn==='/daily'){await daily(ctx,rep);return true}
