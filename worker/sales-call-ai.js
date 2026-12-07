@@ -83,8 +83,8 @@ async function processFile(ctx,entry,media){
   const response=await kie(env,url);
   await run(db,"UPDATE sales_call_reports SET status='success',transcript=?,analysis=?,credits_consumed=?,finished_at=? WHERE id=?",response.transcript,JSON.stringify(response.analysis),response.credits,Date.now(),entry.id);
   const a=response.analysis;
-  await ctx.say(('✅ تحلیل تماس: '+(entry.salon_name||'مزون نامشخص')+'\nشماره: '+entry.id.slice(0,8)+'\nوضعیت: '+a.status+'\nخلاصه: '+a.summary+'\nاعتراض‌ها: '+a.objections.join('، ')+'\nاقدام: '+a.next_action+'\nزمان پیگیری: '+a.follow_up+'\nبازخورد بازاریاب: '+a.marketer_feedback+'\n\nمتن کامل: /transcript '+entry.id.slice(0,8)).slice(0,3900)).catch(()=>{});
-  await notifyOwner(env,{kind:'sales',level:'good',text:'🎧 تماس فروش «'+crop(entry.salon_name||'نامشخص',70)+'»\nبازاریاب: '+crop(entry.marketer_name,90)+'\nوضعیت: '+a.status+'\n'+crop(a.summary,650)+'\nاقدام: '+crop(a.next_action,180)}).catch(()=>{});
+  await ctx.say(('✅ تحلیل تماس: '+(entry.salon_name||'مزون نامشخص')+'\nمخاطب: '+(entry.contact_name||'نامشخص')+'\nشماره تماس: '+(entry.phone||'نامشخص')+'\nشناسه گزارش: '+entry.id.slice(0,8)+'\nوضعیت: '+a.status+'\nخلاصه: '+a.summary+'\nاعتراض‌ها: '+a.objections.join('، ')+'\nاقدام: '+a.next_action+'\nزمان پیگیری: '+a.follow_up+'\nبازخورد بازاریاب: '+a.marketer_feedback+'\n\nمتن کامل: /transcript '+entry.id.slice(0,8)).slice(0,3900)).catch(()=>{});
+  await notifyOwner(env,{kind:'sales',level:'good',text:'🎧 تماس فروش «'+crop(entry.salon_name||'نامشخص',70)+'»\nمخاطب: '+crop(entry.contact_name||'نامشخص',70)+'\nشماره: '+crop(entry.phone||'نامشخص',20)+'\nبازاریاب: '+crop(entry.marketer_name,90)+'\nوضعیت: '+a.status+'\n'+crop(a.summary,650)+'\nاقدام: '+crop(a.next_action,180)}).catch(()=>{});
  }catch(e){
   const reason=crop(e.message||'ERROR',120);
   await run(db,"UPDATE sales_call_reports SET status=?,error_code=?,finished_at=? WHERE id=?",submitted?'uncertain':'failed',reason,Date.now(),entry.id).catch(()=>{});
@@ -107,7 +107,7 @@ async function receive(ctx,m,rep){
  const active=await activeForBot(ctx,rep.marketer_id);
  must(active,'اول «دریافت شماره» را بزن و پرونده مزون را باز کن؛ فایل بدون پرونده قابل ثبت نیست',409);
  const name=active.salon_name;
- const entry={id:uid(),marketer_id:rep.marketer_id,marketer_name:rep.name,salon_name:name,phone_lead_id:active.id};
+ const entry={id:uid(),marketer_id:rep.marketer_id,marketer_name:rep.name,salon_name:name,phone_lead_id:active.id,phone:active.phone,contact_name:active.contact_name};
  const inserted=await run(ctx.db,"INSERT OR IGNORE INTO sales_call_reports(id,marketer_id,chat_id,telegram_message_id,telegram_file_unique_id,status,duration_seconds,salon_name,phone_lead_id,created_at) VALUES(?,?,?,?,?,'received',?,?,?,?)",entry.id,rep.marketer_id,ctx.chat,m.message_id,fileUnique,Math.round(Number(media.duration)||0),name,active.id,now);
  if(!inserted.meta.changes){await ctx.say('فایل تکراری ثبت نشد.');return}
  await recordReceived(ctx.db,rep.marketer_id,active.id);
@@ -167,5 +167,5 @@ export async function maintainSalesCalls(db,now=Date.now()){
  await run(db,"UPDATE sales_call_reports SET status='uncertain',error_code='stale_processing',finished_at=? WHERE status IN ('received','submitted') AND created_at<?",now,now-20*60000);
  await run(db,'DELETE FROM sales_call_reports WHERE created_at<?',now-30*86400000);
 }
-export const adminCalls=(db,limit=60)=>all(db,'SELECT c.id,c.created_at,c.status,c.salon_name,c.duration_seconds,c.transcript,c.analysis,c.error_code,c.credits_consumed,m.name marketer FROM sales_call_reports c JOIN marketers m ON m.id=c.marketer_id ORDER BY c.created_at DESC LIMIT ?',Math.min(100,limit));
-export const repCalls=(db,rep)=>all(db,'SELECT id,created_at,status,salon_name,duration_seconds,analysis,error_code FROM sales_call_reports WHERE marketer_id=? ORDER BY created_at DESC LIMIT 40',rep.id);
+export const adminCalls=(db,limit=60)=>all(db,'SELECT c.id,c.created_at,c.status,c.salon_name,c.duration_seconds,c.transcript,c.analysis,c.error_code,c.credits_consumed,m.name marketer,l.phone,l.contact_name,l.city,l.short_report,l.last_outcome FROM sales_call_reports c JOIN marketers m ON m.id=c.marketer_id LEFT JOIN sales_phone_leads l ON l.id=c.phone_lead_id ORDER BY c.created_at DESC LIMIT ?',Math.min(100,limit));
+export const repCalls=(db,rep)=>all(db,'SELECT c.id,c.created_at,c.status,c.salon_name,c.duration_seconds,c.analysis,c.error_code,l.phone,l.contact_name,l.city,l.short_report,l.last_outcome FROM sales_call_reports c LEFT JOIN sales_phone_leads l ON l.id=c.phone_lead_id WHERE c.marketer_id=? ORDER BY c.created_at DESC LIMIT 40',rep.id);
