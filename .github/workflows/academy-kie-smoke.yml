@@ -1,0 +1,36 @@
+name: Academy KIE live smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/academy-kie-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Generate non-personal synthetic voice fixture
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg
+          espeak-ng -v en-us -w /tmp/academy-smoke.wav 'Hello, this is a sales training test. May I have thirty seconds of your time?'
+          ffmpeg -loglevel error -i /tmp/academy-smoke.wav -c:a libopus /tmp/academy-smoke.ogg
+      - name: Verify real KIE audio upload and grading
+        env:
+          KIE_API_KEY: ${{ secrets.KIE_API_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {uploadAcademyAudio,requestAcademyGrade} from './worker/sales-academy.js';
+          if(!process.env.KIE_API_KEY) throw Error('KIE secret missing');
+          const url=await uploadAcademyAudio(process.env,readFileSync('/tmp/academy-smoke.ogg'),'audio/ogg');
+          console.log('Audio upload accepted');
+          const grade=await requestAcademyGrade(process.env,url,'Transcribe the actual English audio verbatim. Evaluate whether the speaker requests thirty seconds respectfully. Return only a JSON object with transcript, integer score (0 to 100), feedback, missed, better_answer. Do not invent the transcript.');
+          if(!/thirty|30/i.test(grade.transcript))throw Error('Audio transcript failed expected phrase check');
+          console.log('Live audio transcription and grading passed');
+          JS
