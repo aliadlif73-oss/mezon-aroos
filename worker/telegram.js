@@ -26,6 +26,7 @@ import {newSession} from './server.js';
 import {setConsent} from './social.js';
 import {creditStatus,requestRecharge,PACKS} from './credits.js';
 import {supportMessage,aiCheckCommand} from './support.js';
+import {salesVoiceMessage,ownerSalesReport} from './sales-call-ai.js';
 import {sendWelcome,onbCallback,onboardingMessage,clearOnb,processDue} from './onboarding.js';
 const botOnly=env=>env?.SALON_MANAGEMENT_MODE!=='legacy';
 const STALE=20*60000; // an unfinished wizard or team question is dropped after 20 idle minutes
@@ -137,6 +138,9 @@ async function handle(req,env,p,exec){
   ctx.chat=String(m.chat.id);ctx.name=String(m.from?.first_name||'').replace(/\s+/g,' ').trim().slice(0,40);ctx.say=(t,extra={})=>call(env,p,'sendMessage',{chat_id:ctx.chat,text:t,...extra});
   const textIn=(m.text||'').trim();
   const owner=await isOwnerChat(db,p,ctx.chat).catch(()=>false);ctx.owner=owner;
+  // Private sales-call bot is isolated from salon management, customer links and portfolio uploads.
+  if(p==='telegram'&&owner&&textIn==='/salescalls'){await ownerSalesReport(ctx);return J({ok:true})}
+  if(p==='telegram'&&await salesVoiceMessage(ctx,m,textIn))return J({ok:true});
   // The owner re-tests often: any message from the owner chat delivers overdue videos right away (never throws).
   if(owner)await processDue(env,{origin,limit:5});
   if(/^\/aicheck(@\w+)?$/i.test(textIn)){if(owner)await aiCheckCommand(ctx);return J({ok:true})}

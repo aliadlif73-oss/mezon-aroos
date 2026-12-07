@@ -6,6 +6,7 @@ import {putImage,maxUpload} from './storage.js';
 import {newLinkCode} from './telegram.js';
 import {normalizeDressSizes} from './dress-sizes.js';
 import {normalizeDressPhoto} from './dress-background.js';
+import {makeSalesVoiceLink,voiceLinkState,adminCalls,repCalls} from './sales-call-ai.js';
 import {PLAN_MONTHS,addPlanMonths,subscriptionState} from './subscriptions.js';
 
 const enc=new TextEncoder();
@@ -106,6 +107,7 @@ export async function salesApi(req,env){
   must(Number(req.headers.get('content-length')||0)<6000000,'فایل یا درخواست بزرگ‌تر از حد مجاز است',413);
  }
  const body=async()=>req.json().catch(()=>({}));
+ if(p==='/api/sales/admin/calls'&&req.method==='GET'){await owner(req,env);return J({calls:await adminCalls(db,60)});}
  if(p==='/api/sales/admin'&&req.method==='GET'){
   await owner(req,env);
   return J({users:await many(db,'SELECT m.id,m.name,m.username,m.active,m.created_at,m.updated_at,m.initial_credits,COUNT(ms.salon_id) AS salons, SUM(CASE WHEN ms.stage=\'won\' THEN 1 ELSE 0 END) AS won, SUM(CASE WHEN ms.stage=\'demo\' THEN 1 ELSE 0 END) AS demos, SUM(CASE WHEN ms.stage=\'negotiation\' THEN 1 ELSE 0 END) AS negotiating FROM marketers m LEFT JOIN marketer_salons ms ON ms.marketer_id=m.id GROUP BY m.id ORDER BY m.created_at DESC')});
@@ -218,6 +220,9 @@ export async function salesApi(req,env){
   return J({loggedIn:!!rep,rep:rep||null});
  }
  const rep=await requireActor(req,env);
+ if(p==='/api/sales/voice-link'&&post){return J(await makeSalesVoiceLink(db,rep,env));}
+ if(p==='/api/sales/voice-status'&&req.method==='GET'){return J(await voiceLinkState(db,rep));}
+ if(p==='/api/sales/calls'&&req.method==='GET'){return J({calls:await repCalls(db,rep)});}
  if(p==='/api/sales/pricing'&&req.method==='GET'){
   return J(displayPricing(await priceConfig(db)));
  }

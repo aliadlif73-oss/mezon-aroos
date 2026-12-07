@@ -19,6 +19,7 @@ import {panelPage} from './credits.js';
 import {subOf} from './manager.js';
 import {registerHTML} from './register.js';
 import {salesApi} from './sales.js';
+import {salesAudioFile} from './sales-call-ai.js';
 import {salesHTML} from './sales-ui.js';
 const htmlHeaders={'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",'Permissions-Policy':'camera=(self), geolocation=(), microphone=()'};
 // Only real pages are served the app shell; everything else is a 404, never a blank app page.
@@ -60,6 +61,7 @@ export default {
   if(u.pathname==='/api/internal/tick'){must(request.method==='POST','متد مجاز نیست',405);must(env.JOB_TOKEN&&request.headers.get('Authorization')==='Bearer '+env.JOB_TOKEN,'دسترسی مجاز نیست',403);return Response.json(await tick(env,u.origin));}
   if(u.pathname==='/api/telegram/webhook'){const r=await webhook(request,env,ctx);processSoon(env,env.APP_ORIGIN||u.origin,ctx);return r}
   if(u.pathname.startsWith('/api/bale/webhook/')){const r=await baleWebhook(request,env,decodeURIComponent(u.pathname.slice(18)),ctx);processSoon(env,env.APP_ORIGIN||u.origin,ctx);return r}
+  {const match=/^\/api\/sales-audio\/([a-f0-9]{64})$/.exec(u.pathname);if(match)return await salesAudioFile(request,env,match[1]);}
   if(u.pathname.startsWith('/api/sales/'))return await salesApi(request,env);
   if(u.pathname.startsWith('/api/'))return await api(request,env);
   if(u.pathname==='/sales'||u.pathname==='/sales/')return new Response(salesHTML,{headers:htmlHeaders});
