@@ -594,6 +594,41 @@ function inquiriesCard(){
 }
 
 
+
+function academyCard(){
+ var root=el('section',{class:'card stack'}),rows=el('div',{class:'stack'}),msg=el('p',{class:'muted',role:'status',text:'در حال بررسی فصل‌های آموزشی…'});
+ function load(){
+  return api('/api/sales/admin/academy/chapters').then(function(d){
+   rows.replaceChildren();
+   var chapters=d.chapters||[];
+   if(!chapters.length){rows.append(h('p','هنوز هیچ فصل ثبت نشده است.','muted'));return}
+   chapters.forEach(function(c){
+    var exists=!!c.audio_file_id,ready=!!c.published;
+    var file=el('input',{type:'file',accept:'.m4a,.mp3,.ogg,.wav,audio/*',style:'width:100%;max-width:300px'});
+    var upload=el('button',{class:'btn btn--soft btn--sm',type:'button',text:exists?'جایگزینی فایل صوتی':'بارگذاری فایل صوتی',onclick:act(function(){
+     if(!file.files||!file.files[0])throw Error('فایل صوتی این فصل را انتخاب کن');
+     var f=file.files[0];
+     if(f.size>20000000)throw Error('حداکثر حجم فایل ۲۰ مگابایت است');
+     var data=new FormData();data.append('chapter_no',String(c.chapter_no));data.append('audio',f);
+     return fetch('/api/sales/admin/academy/audio',{method:'POST',body:data,credentials:'same-origin'}).then(function(r){return r.json().catch(function(){return {}}).then(function(x){if(!r.ok)throw Error(x.error||'بارگذاری انجام نشد');msg.textContent='✅ صوت فصل '+c.chapter_no+' ذخیره شد. برای فعال‌سازی دکمه انتشار را بزن.';return load()})});
+    })});
+    var publish=el('button',{class:'btn btn--primary btn--sm',type:'button',text:ready?'انتشار فعال است':'انتشار برای بازاریاب‌ها',onclick:act(function(){
+     if(!exists)throw Error('اول فایل صوتی همین فصل را بارگذاری کن');
+     if(!confirm('فصل '+c.chapter_no+' برای آزمون همه بازاریاب‌ها منتشر شود؟'))return;
+     return api('/api/sales/admin/academy/chapter',{chapter_no:c.chapter_no,title:c.title,source_title:c.source_title,source_text:c.source_text,audio_file_id:'',audio_duration:c.audio_duration,questions:c.questions,published:true}).then(function(){msg.textContent='✅ فصل '+c.chapter_no+' منتشر شد و بازاریاب‌ها در /academy آن را می‌بینند.';return load()});
+    })});
+    publish.disabled=ready||!exists;
+    rows.append(el('div',{class:'salon stack'},[
+      el('div',{class:'grow'},[h('strong','فصل '+c.chapter_no+': '+c.title),h('small','منبع: '+c.source_title),h('small','آزمون: '+(c.questions||[]).length+' سؤال وویسی | وضعیت: '+(ready?'منتشرشده':exists?'صوت آماده؛ منتشرنشده':'در انتظار فایل صوتی'))]),
+      el('div',{class:'team__add'},[file,upload,publish])
+    ]));
+   });
+  }).catch(function(e){msg.textContent='خطا در خواندن فصل‌ها: '+e.message})
+ }
+ root.append(h('h2','آکادمی آموزش و آزمون صوتی بازاریاب‌ها'),h('p','ابتدا برای هر فصل فایل صوتی مربوط به همان PDF را انتخاب و بارگذاری کن، سپس «انتشار برای بازاریاب‌ها» را بزن. فایل به تلگرام مدیر فرستاده می‌شود؛ فصل بعد از انتشار در ربات بازاریاب قابل شنیدن و آزمون است.','lead'),msg,rows);
+ load();return root;
+}
+
 function marketersCard(){
  var root=el('section',{class:'card stack'}),rows=el('div',{class:'stack'}),secret=el('div',{class:'notice',style:'display:none;white-space:pre-wrap;overflow-wrap:anywhere'});
  var name=field('sales-name','نام بازاریاب'),user=field('sales-user','نام کاربری انگلیسی'),password=field('sales-pass','رمز دلخواه (اختیاری؛ در صورت خالی بودن، رمز امن ساخته می‌شود)','','password');
@@ -736,7 +771,7 @@ function home(){return api('/api/owner').then(function(d){
   var prev=el('span',{class:'hint slug-preview'});si.closest('.field').append(prev);
   function show(){var v=si.value;prev.textContent=v?'صفحهٔ مشتری: '+location.host+'/s/'+v:''}
   si.addEventListener('input',function(){var c=si.value.toLowerCase().replace(/[\s_]+/g,'-').replace(/[^a-z0-9-]/g,'').replace(/-+/g,'-');if(c!==si.value)si.value=c;show()});show()})();
- $('#app').replaceChildren(head,pendingCard(),tabsView([['مزون‌ها',[el('div',{class:'grid grid--2'},[el('div',{class:'stack'},[list,create]),el('div',{class:'stack'},[accountsCard()])])]],['بازاریاب‌ها',[marketersCard(),marketerBotApprovalsCard(),marketerPricingCard()]],['آمار',[dashboard(d.salons)]],['اعتبار',[weightsCard(),ledgerCard(d.salons)]],['هشدار و ربات',[alertsCard(d),botCard(d.bot),botHealthCard()]],['سرویس‌ها',[smsCard(d.sms||{}),imageCard(d.image)]],['درخواست‌های صفحهٔ اصلی',[inquiriesCard()]]],'admin')) ;
+ $('#app').replaceChildren(head,pendingCard(),tabsView([['مزون‌ها',[el('div',{class:'grid grid--2'},[el('div',{class:'stack'},[list,create]),el('div',{class:'stack'},[accountsCard()])])]],['بازاریاب‌ها',[marketersCard(),academyCard(),marketerBotApprovalsCard(),marketerPricingCard()]],['آمار',[dashboard(d.salons)]],['اعتبار',[weightsCard(),ledgerCard(d.salons)]],['هشدار و ربات',[alertsCard(d),botCard(d.bot),botHealthCard()]],['سرویس‌ها',[smsCard(d.sms||{}),imageCard(d.image)]],['درخواست‌های صفحهٔ اصلی',[inquiriesCard()]]],'admin')) ;
 })}
 function smsCard(sms){
  var st=function(ok,on,off){return el('li',{class:ok?'on':'off'},[el('span',{class:'dot',html:ok?IC.check:IC.dash}),h('span',ok?on:off)])};
