@@ -10,6 +10,7 @@ import {makeSalesVoiceLink,voiceLinkState,adminCalls,repCalls} from './sales-cal
 import {importPhoneLeads,adminLeadList,leadCounts} from './sales-leads.js';
 import {followupStats,leadHistory} from './sales-followups.js';
 import {saveChapter,setChapterAudio,adminChapters,adminAcademyReport,academyGate,draftChapterQuestions} from './sales-academy.js';
+import {mp4DurationSeconds} from './audio-duration.js';
 import {PLAN_MONTHS,addPlanMonths,subscriptionState} from './subscriptions.js';
 
 const enc=new TextEncoder();
@@ -123,13 +124,24 @@ export async function salesApi(req,env){
   must(await first(db,'SELECT chapter_no FROM sales_academy_chapters WHERE chapter_no=?',chapterNo),'ابتدا فصل را از روی منبع واقعی ثبت کن',404);
   const chat=await first(db,"SELECT chat_id FROM owner_chats WHERE platform='telegram' ORDER BY created_at DESC LIMIT 1");
   must(chat?.chat_id,'ابتدا تلگرام مدیر را از بخش هشدار و ربات در ادمین آینه به ربات متصل کن',409);
-  const form=new FormData();form.append('chat_id',chat.chat_id);form.append('caption','فایل آموزشی فصل '+chapterNo+' آکادمی فروش آینه — بارگذاری توسط ادمین');form.append('audio',audio,filename);
+  // Telegram does not reliably extract M4A durations; inspect original MP4 metadata.
+  // An authenticated owner's browser-probed duration is a last-resort fallback only.
+  let fileDuration=null;
+  if(filename.endsWith('.m4a'))fileDuration=mp4DurationSeconds(await audio.arrayBuffer());
+  const supplied=Number(f.get('duration_seconds'));
+  const browserDuration=Number.isFinite(supplied)&&supplied>=30&&supplied<=3600?Math.ceil(supplied):null;
+  const knownDuration=fileDuration||browserDuration;
+  if(knownDuration!==null)must(knownDuration>=30&&knownDuration<=3600,'مدت فایل باید بین ۳۰ ثانیه و یک ساعت باشد',400);
+  const form=new FormData();form.append('chat_id',chat.chat_id);form.append('caption','فایل آموزشی فصل '+chapterNo+' آکادمی فروش آینه — بارگذاری توسط ادمین');
+  if(knownDuration)form.append('duration',String(knownDuration));
+  form.append('audio',audio,filename);
   const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/sendAudio',{method:'POST',body:form,signal:AbortSignal.timeout(90000)});
   const result=await response.json().catch(()=>({}));
   must(response.ok&&result.ok&&result.result?.audio?.file_id,'ارسال فایل به تلگرام موفق نبود: '+String(result.description||response.status).slice(0,120),502);
-  const duration=Number(result.result.audio.duration);
-  must(Number.isInteger(duration)&&duration>=30&&duration<=3600,'مدت فایل معتبر نیست؛ فقط فایل ۳۰ ثانیه تا یک ساعت مجاز است',400);
-  return J(await setChapterAudio(db,chapterNo,result.result.audio.file_id,duration,true));
+  const telegramDuration=Number(result.result.audio.duration);
+  const duration=(Number.isInteger(telegramDuration)&&telegramDuration>=30&&telegramDuration<=3600)?telegramDuration:knownDuration;
+  must(Number.isInteger(duration)&&duration>=30&&duration<=3600,'تلگرام مدت فایل را گزارش نکرد و مدت صوت از خود فایل هم قابل تشخیص نبود؛ لطفاً نسخه MP3 را بارگذاری کن',422);
+  return J({...await setChapterAudio(db,chapterNo,result.result.audio.file_id,duration,true),duration_seconds:duration,duration_source:telegramDuration>=30&&telegramDuration<=3600?'telegram':fileDuration?'file_metadata':'browser_metadata'});
  }
  if(p==='/api/sales/admin/academy/chapters'&&req.method==='GET'){await owner(req,env);return J({chapters:await adminChapters(db)});}
  if(p==='/api/sales/admin/academy/draft-questions'&&post){await owner(req,env);return J(await draftChapterQuestions(env,await body()));}
