@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeChapter,parseGrade,PASS_SCORE,extractAcademyGrade,uploadAcademyAudio,requestAcademyGrade} from '../worker/sales-academy.js';
+import {normalizeChapter,parseGrade,PASS_SCORE,extractAcademyGrade,uploadAcademyAudio,requestAcademyGrade,transcribeAcademyAudio,gradeAcademyTranscript} from '../worker/sales-academy.js';
 const sample={
  chapter_no:1,title:'فصل شناخت مشتری مزون',
  source_title:'منبع آموزشی مورد تأیید مدیر',
@@ -65,4 +65,22 @@ test('academy sends typed Telegram audio through KIE upload and documented chat 
  },()=>{completed=true});
  assert.equal(result.score,82);assert.equal(completed,true);
  await assert.rejects(requestAcademyGrade(env,url,'test',async()=>Response.json({code:400,msg:'unsupported format'})),/unsupported format/);
+});
+
+test('academy transcribes Persian OGG with Workers AI and sends only text for grading',async()=>{
+ const bytes=new Uint8Array(1024);bytes.set([79,103,103,83]);
+ const transcript='سلام وقت شما بخیر، سی ثانیه فرصت می‌دهید؟';
+ const env={KIE_API_KEY:'test-only',AI:{run:async(model,input)=>{
+  assert.equal(model,'@cf/openai/whisper-large-v3-turbo');assert.equal(input.language,'fa');assert.equal(input.task,'transcribe');assert.equal(atob(input.audio).slice(0,4),'OggS');
+  return {text:transcript};
+ }}};
+ assert.equal(await transcribeAcademyAudio(env,bytes),transcript);
+ const grade=await gradeAcademyTranscript(env,transcript,'rubric',async(u,opt)=>{
+  const p=JSON.parse(opt.body);assert.equal(p.messages[0].role,'system');
+  assert.equal(JSON.parse(p.messages[1].content).transcript,transcript);
+  assert.ok(!opt.body.includes('image_url'));
+  return Response.json({choices:[{message:{content:JSON.stringify({transcript,score:80,feedback:'پاسخ مناسب است',missed:'',better_answer:''})}}]});
+ });
+ assert.equal(grade.score,80);assert.equal(grade.transcript,transcript);
+ await assert.rejects(transcribeAcademyAudio({AI:{run:async()=>({text:''})}},bytes));
 });
