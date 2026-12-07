@@ -64,7 +64,7 @@ async function question(ctx,c,idx){
 }
 export async function academyStart(ctx,rep){
  const g=await academyGate(ctx.db,rep);
- if(!g.required){await ctx.say('🎓 هنوز هیچ فصل آموزشی تأیید و منتشر نشده است.');return g}
+ if(!g.required){const drafts=await all(ctx.db,'SELECT chapter_no,title,source_title,source_text,audio_file_id,questions_json FROM sales_academy_chapters ORDER BY chapter_no LIMIT 30');if(!drafts.length){await ctx.say('🎓 هنوز فصل آموزشی ثبت نشده است.');return g}await ctx.say('🎓 آکادمی فروش آینه — سرفصل‌های آماده‌شده\n\n'+drafts.map(c=>'📘 فصل '+c.chapter_no+': '+c.title+'\n🎤 '+parse(c.questions_json).length+' چالش وویسی طراحی شده\n'+(c.audio_file_id?'🎧 فایل صوتی متصل؛ منتظر تأیید انتشار':'🎧 فایل صوتی هنوز به ربات متصل نشده')).join('\n\n')+'\n\nاین فهرست پیش‌نمایش است. تا زمان اتصال فایل‌های اصلی و انتشار فصل‌ها، آموزش صوتی و آزمون فعال نمی‌شود.',{reply_markup:{inline_keyboard:drafts.map(c=>[{text:'📖 مشاهده خلاصه فصل '+c.chapter_no,callback_data:'ac:preview:'+c.chapter_no}])}});return g}
  if(g.passed){await ctx.say('🏆 همه '+g.total+' فصل منتشرشده را با موفقیت گذراندی. /next آزاد است.');return g}
  const c=g.chapter,p=await progress(ctx.db,rep,c);
  await ctx.say('🎓 آکادمی آینه — فصل '+(g.completed+1)+' از '+g.total+'\n'+c.title+'\n📚 منبع: '+c.source_title+'\n🎧 '+Math.ceil(c.audio_duration/60)+' دقیقه صوت\n🎤 '+parse(c.questions_json).length+' سؤال صوتی\n✅ شرط قبولی میانگین ۷۰٪ است. تا قبولی همه فصل‌ها، دریافت شماره بسته است.');
@@ -82,6 +82,13 @@ export async function academyCallback(ctx,q){
  ctx.chat=chat;ctx.say=(text,extra={})=>call(ctx.env,'telegram','sendMessage',{chat_id:chat,text,...extra});
  const [_,action,id]=q.data.split(':');
  if(action==='open'){await academyStart(ctx,rep.marketer_id);return true}
+ if(action==='preview'){
+  const n=Number(id);if(!Number.isInteger(n)||n<1||n>30)return true;
+  const chapter=await get(ctx.db,'SELECT chapter_no,title,source_title,source_text,questions_json,audio_file_id,published FROM sales_academy_chapters WHERE chapter_no=?',n);
+  if(!chapter){await ctx.say('فصل موردنظر پیدا نشد.');return true}
+  await ctx.say('📖 پیش‌نمایش فصل '+chapter.chapter_no+': '+chapter.title+'\n📚 منبع: '+chapter.source_title+'\n\n'+chapter.source_text.slice(0,2600)+'\n\n🎯 '+parse(chapter.questions_json).length+' چالش موقعیتی آماده شده است.\n⚠️ این متن خلاصه آموزشی است، نه جایگزین فایل صوتی اصلی. تا زمان انتشار صوت، آزمون فعال نیست.',{reply_markup:{inline_keyboard:[[{text:'⬅️ سرفصل‌های آکادمی',callback_data:'ac:open'}]]}});
+  return true;
+ }
  const g=await academyGate(ctx.db,rep.marketer_id);
  if(!g.required||g.passed){await academyStart(ctx,rep.marketer_id);return true}
  const c=g.chapter;
