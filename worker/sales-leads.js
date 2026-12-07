@@ -1,6 +1,7 @@
 
 import {uid,must,digits} from './domain.js';
 import {call} from './telegram.js';
+import {academyGate,academyStart} from './sales-academy.js';
 import {beginFollowup,followupKeys,outcomeKeys,setOutcomePending,closeLead,addHistory,whenLabel,followupLabel,followupGuidance,defaultFollowupTime,scheduleFollowup,parseFollowupTime,showFollowupQueue} from './sales-followups.js';
 const get=(db,sql,...x)=>db.prepare(sql).bind(...x).first();
 const run=(db,sql,...x)=>db.prepare(sql).bind(...x).run();
@@ -80,6 +81,8 @@ export async function sendLead(ctx,lead,reused=false){
  await ctx.say('عملیات برای «'+lead.salon_name+'»:',{reply_markup:lead.status==='awaiting_outcome'?outcomeKeys(lead.id):keyboard(true,lead.id)});
 }
 export async function receiveNext(ctx,marketerId){
+ const gate=await academyGate(ctx.db,marketerId);
+ if(gate.required&&!gate.passed){await ctx.say('🔒 آموزش فروش الزامی است. تا پایان آزمون صوتی فصل‌ها، شماره جدید قابل دریافت نیست.');await academyStart(ctx,marketerId);return {lead:null,training_required:true}}
  const result=await claimLead(ctx.db,marketerId);
  if(result.lead?.status==='awaiting_outcome'){await ctx.say('⚠️ برای پرونده فعلی هنوز نتیجه مکالمه ثبت نشده است. ابتدا یک وضعیت انتخاب کن؛ پیگیری بدون تاریخ قابل ثبت نیست.',{reply_markup:outcomeKeys(result.lead.id)});return result;}
  await sendLead(ctx,result.lead,result.reused);
