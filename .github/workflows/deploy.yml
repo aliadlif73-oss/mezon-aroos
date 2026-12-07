@@ -121,6 +121,33 @@ jobs:
         run: |
           if [ -z "$TOKEN" ] || [ -z "$SECRET" ] || [ -z "$ORIGIN" ]; then echo "Bale or APP_ORIGIN not configured; skipping."; exit 0; fi
           curl -sS -o /dev/null -w "Bale setWebhook HTTP %{http_code}\n" "https://tapi.bale.ai/bot$TOKEN/setWebhook" --data-urlencode "url=$ORIGIN/api/bale/webhook/$SECRET"
+      - name: Verify academy Persian voice against deployed Worker
+        if: steps.config.outputs.ready == 'true'
+        env:
+          JOB_TOKEN: ${{ secrets.JOB_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${JOB_TOKEN:-}" ]; then
+            JOB_TOKEN=$(printf '%s' "ayneh-cron-v1:${CLOUDFLARE_API_TOKEN}" | sha256sum | cut -d' ' -f1)
+          fi
+          echo "::add-mask::$JOB_TOKEN"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg
+          espeak-ng -v fa -s 135 -w /tmp/academy-fa.wav 'سلام وقت شما بخیر. من برای معرفی محصول تماس گرفتم. آیا سی ثانیه فرصت دارید؟'
+          ffmpeg -loglevel error -i /tmp/academy-fa.wav -c:a libopus /tmp/academy-fa.ogg
+          curl --silent --show-error --max-time 100 -H "Authorization: Bearer $JOB_TOKEN" -H "Content-Type: audio/ogg" --data-binary @/tmp/academy-fa.ogg https://ayneh-mezon.site/api/internal/academy-check > /tmp/academy-check.json
+          python3 - <<'PY'
+          import json,re
+          j=json.load(open('/tmp/academy-check.json'))
+          if j.get('ok') is not True:
+              print('Live academy diagnostic failed:',str(j.get('error',j.get('message','unknown error')))[:200])
+              raise SystemExit(1)
+          assert isinstance(j.get('score'),(int,float)) and 0<=j['score']<=100
+          assert re.search(r'[\u0600-\u06ff]', j.get('transcript','')), 'Expected Persian script'
+          assert re.search(r'سلام|بخیر|وقت|ثانیه|محصول',j['transcript']), 'Expected recognizable words from Persian fixture'
+          print('Live Persian voice transcription and grading passed')
+          PY
       - name: Summary
         if: steps.config.outputs.ready == 'true'
         env:
