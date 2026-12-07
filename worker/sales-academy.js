@@ -168,7 +168,8 @@ export async function academyMessage(ctx,m,text,rep){
  return true;
 }
 export async function academyAdminAudio(ctx,m){
- const a=sound(m);if(ctx.p!=='telegram'||!ctx.owner||!a)return false;
+ // Only Telegram Audio (MP3/M4A) has a file_id directly reusable by sendAudio.
+ const a=m.audio;if(ctx.p!=='telegram'||!ctx.owner||!a)return false;
  const match=/^\/academy_audio\s+(\d{1,2})$/.exec(String(m.caption||'').trim());if(!match)return false;
  try{await setChapterAudio(ctx.db,Number(match[1]),a.file_id,Number(a.duration));await ctx.say('✅ فایل فصل ثبت شد. برای جلوگیری از انتشار ناخواسته، فصل فعلاً غیرفعال است.')}
  catch(e){await ctx.say('⚠️ '+cut(e.message,160))}
