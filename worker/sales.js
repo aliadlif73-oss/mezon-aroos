@@ -59,7 +59,7 @@ const salt=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toStri
 const bytes=h=>new Uint8Array(h.match(/../g).map(x=>parseInt(x,16)));
 async function passHash(password,s){
  const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
- const buf=await crypto.subtle.deriveBits({name:'PBKDF2',salt:bytes(s),iterations:120000,hash:'SHA-256'},key,256);
+ const buf=await crypto.subtle.deriveBits({name:'PBKDF2',salt:bytes(s),iterations:100000,hash:'SHA-256'},key,256);
  return Array.from(new Uint8Array(buf),b=>b.toString(16).padStart(2,'0')).join('');
 }
 const secure=u=>u.protocol==='https:';
