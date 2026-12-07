@@ -3,7 +3,7 @@ import {hash,token,uid,must} from './domain.js';
 import {call} from './telegram.js';
 import {notifyOwner} from './alerts.js';
 import {activeForBot,recordReceived,receiveNext,saveLeadNote,handleFollowupText,keyboard,recordedKeyboard} from './sales-leads.js';
-import {showFollowupQueue,followupStats} from './sales-followups.js';
+import {showFollowupQueue,showCurrentHistory,followupStats} from './sales-followups.js';
 const one=(db,sql,...a)=>db.prepare(sql).bind(...a).first();
 const run=(db,sql,...a)=>db.prepare(sql).bind(...a).run();
 const all=async(db,sql,...a)=>(await db.prepare(sql).bind(...a).all()).results;
@@ -143,9 +143,10 @@ export async function salesVoiceMessage(ctx,m,textIn){
  const rep=await one(ctx.db,'SELECT l.marketer_id,m.name FROM sales_call_bot_links l JOIN marketers m ON m.id=l.marketer_id WHERE l.chat_id=? AND m.active=1',ctx.chat);
  if(!rep)return false;
  if(ctx.hasExec)ctx.wait(maintainSalesCalls(ctx.db).catch(()=>{}));
- if(textIn==='/start'||textIn==='/help'){await ctx.say('🎧 بات فروش آینه\nاز دکمه دریافت شماره، مخاطب را انتخاب کن؛ کارت مخاطب برای تماس می‌آید. بعد فایل صوتی و گزارش کوتاه را ثبت کن.\n/next دریافت شماره\n/followups فهرست پیگیری‌ها\n/calls گزارش‌های اخیر\n/daily آمار امروز\n/transcript شناسه نمایش متن کامل\n\nقبل از ضبط، مشتری را مطلع کن.',{reply_markup:keyboard(false)});return true}
+ if(textIn==='/start'||textIn==='/help'){await ctx.say('🎧 بات فروش آینه\nاز دکمه دریافت شماره، مخاطب را انتخاب کن؛ کارت مخاطب برای تماس می‌آید. بعد فایل صوتی و گزارش کوتاه را ثبت کن.\n/next دریافت شماره\n/followups فهرست پیگیری‌ها\n/history تاریخچه پرونده فعلی\n/calls گزارش‌های اخیر\n/daily آمار امروز\n/transcript شناسه نمایش متن کامل\n\nقبل از ضبط، مشتری را مطلع کن.',{reply_markup:keyboard(false)});return true}
  if(textIn==='/next'){await receiveNext(ctx,rep.marketer_id);return true}
  if(textIn==='/followups'){await showFollowupQueue(ctx,rep.marketer_id);return true}
+ if(textIn==='/history'){await showCurrentHistory(ctx,rep.marketer_id);return true}
  if(textIn==='/calls'){await recent(ctx,rep);return true}
  if(textIn==='/daily'){await daily(ctx,rep);return true}
  if(textIn.startsWith('/transcript')){await transcript(ctx,rep,textIn.split(/\s+/)[1]||'');return true}
@@ -156,8 +157,9 @@ export async function salesVoiceMessage(ctx,m,textIn){
  return true;
 }
 export async function ownerSalesReport(ctx){
+ const followups=await followupStats(ctx.db);
  const data=await all(ctx.db,"SELECT m.name marketer,COUNT(c.id) n,SUM(CASE WHEN c.status='success' THEN 1 ELSE 0 END) completed FROM marketers m LEFT JOIN sales_call_reports c ON c.marketer_id=m.id AND c.created_at>=? WHERE m.active=1 GROUP BY m.id ORDER BY n DESC LIMIT 15",Date.now()-86400000);
- await ctx.say('📊 فروش تلفنی — ۲۴ ساعت اخیر\n'+data.map(x=>x.marketer+': '+fa(x.n)+' فایل، '+fa(x.completed)+' تحلیل').join('\n')+'\n\nآمار فایل‌های ارسال‌شده است؛ نه کل تماس‌ها.');
+ await ctx.say('📊 فروش تلفنی — ۲۴ ساعت اخیر\n'+data.map(x=>x.marketer+': '+fa(x.n)+' فایل، '+fa(x.completed)+' تحلیل').join('\n')+'\n\n📅 پیگیری‌های باز: '+fa(followups.total)+' | معوق: '+fa(followups.overdue)+' | فردا: '+fa(followups.next_day)+'\n\nآمار فایل‌های ارسال‌شده است؛ نه کل تماس‌ها.');
 }
 export async function salesAudioFile(req,env,opaque){
  must(req.method==='GET'&&/^[a-f0-9]{64}$/.test(opaque),'فایل وجود ندارد',404);
