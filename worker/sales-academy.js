@@ -117,27 +117,53 @@ export function parseGrade(raw){
  must(typeof j.feedback==='string'&&j.feedback.trim().length>=5,'بازخورد معتبر نیست',502);
  return {transcript:cut(j.transcript,4000),score:Math.round(Number(j.score)),feedback:cut(j.feedback,1200),missed:cut(j.missed,700),better_answer:cut(j.better_answer,1100)};
 }
-const gradeFormat={type:'json_schema',json_schema:{name:'academy_grade',strict:true,schema:{type:'object',properties:{transcript:{type:'string'},score:{type:'integer'},feedback:{type:'string'},missed:{type:'string'},better_answer:{type:'string'}},required:['transcript','score','feedback','missed','better_answer'],additionalProperties:false}}};
+// Keep provider details for diagnosis, without exposing URLs, tokens or source content.
+function providerError(payload){
+ const code=Number(payload?.code);
+ const detail=String(payload?.msg||payload?.error?.message||'').replace(/https?:\/\/\S+/gi,'[url]').replace(/Bearer\s+\S+/gi,'[redacted]').replace(/[a-f0-9]{32,}/gi,'[redacted]').slice(0,100);
+ return 'KIE '+(Number.isFinite(code)?code:'API')+(detail?': '+detail:'');
+}
+export async function uploadAcademyAudio(env,bytes,mime,fetcher=fetch){
+ const types={'audio/ogg':'ogg','audio/opus':'ogg','audio/mpeg':'mp3','audio/mp3':'mp3','audio/mp4':'m4a','audio/x-m4a':'m4a','audio/m4a':'m4a','audio/wav':'wav','audio/x-wav':'wav','audio/webm':'webm','audio/aac':'aac'};
+ const normalized=String(mime||'audio/ogg').toLowerCase().split(';')[0].trim();
+ const ext=types[normalized];must(ext,'فرمت فایل صوتی پشتیبانی نمی‌شود',415);
+ const name=crypto.randomUUID()+'.'+ext;
+ const form=new FormData();
+ form.append('file',new Blob([bytes],{type:normalized==='audio/opus'?'audio/ogg':normalized}),name);
+ form.append('uploadPath','ayneh-academy');form.append('fileName',name);
+ const res=await fetcher('https://kieai.redpandaai.co/api/file-stream-upload',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY},body:form,signal:AbortSignal.timeout(25000)});
+ const body=await res.json().catch(()=>({}));
+ must(res.ok&&body.success===true&&Number(body.code)===200,'بارگذاری صوت: '+providerError(body),502);
+ const url=body.data?.downloadUrl;
+ must(typeof url==='string'&&/^https:\/\//i.test(url),'لینک صوت KIE معتبر نیست',502);
+ return url;
+}
+export async function requestAcademyGrade(env,url,prompt,fetcher=fetch,onResponse=()=>{}){
+ const res=await fetcher('https://api.kie.ai/gemini-3.1-pro/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({stream:false,include_thoughts:false,messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}]}),signal:AbortSignal.timeout(90000)});
+ const raw=await res.text();onResponse();
+ let j;try{j=JSON.parse(raw)}catch{must(false,'پاسخ سرویس ارزیابی JSON معتبر نیست',502)}
+ must(res.ok,'خطای HTTP '+res.status+': '+providerError(j),502);
+ return extractAcademyGrade(j);
+}
 export function extractAcademyGrade(payload){
  must(payload&&typeof payload==='object','پاسخ KIE قابل خواندن نیست',502);
- must(!payload.error&&(payload.code==null||Number(payload.code)===200),'KIE درخواست ارزیابی را نپذیرفت (کد '+(Number.isFinite(Number(payload.code))?Number(payload.code):'API')+')',502);
+ must(!payload.error&&(payload.code==null||Number(payload.code)===200),providerError(payload),502);
  const choice=payload.choices?.[0];
  must(choice?.finish_reason!=='length','پاسخ ارزیاب ناقص است',502);
  const v=choice?.message?.content;
  return parseGrade(Array.isArray(v)?v.map(x=>typeof x==='string'?x:typeof x?.text==='string'?x.text:'').join(''):v);
 }
 async function assess(ctx,rep,c,p,entry,media){
- const {db,env}=ctx;let tmp='',sent=false,responded=false;
+ const {db,env}=ctx;let sent=false,responded=false;
  try{
-  must(env.KIE_API_KEY&&env.KV,'سرویس KIE یا فضای صوت فعال نیست',503);
+  must(env.KIE_API_KEY,'سرویس KIE فعال نیست',503);
   const f=await call(env,'telegram','getFile',{file_id:media.file_id});
   must(Number(f.file_size||0)<=8*1024*1024,'فایل بیشتر از ۸ مگابایت است',413);
   const response=await fetch('https://api.telegram.org/file/bot'+env.TELEGRAM_BOT_TOKEN+'/'+f.file_path,{signal:AbortSignal.timeout(16000)});
   must(response.ok,'دریافت فایل صوتی ناموفق بود',502);
   const bytes=new Uint8Array(await response.arrayBuffer());
   must(bytes.length>=1000&&bytes.length<=8*1024*1024,'حجم فایل نامعتبر است',413);
-  tmp='sales-call-temp:'+crypto.randomUUID().replace(/-/g,'')+crypto.randomUUID().replace(/-/g,'');
-  await env.KV.put(tmp,bytes,{expirationTtl:1800,metadata:{mime:media.mime_type||'audio/ogg'}});
+  const url=await uploadAcademyAudio(env,bytes,media.mime_type||'audio/ogg');
   const q=parse(c.questions_json)[p.question_idx];
   const prompt=['این آزمون کاملاً منبع‌محور است: فایل PDF فصل (متن منبع زیر) تنها مرجع سؤال، پاسخ صحیح و نمره است؛ پادکست فقط ابزار آموزش بازاریاب است و مرجع آزمون نیست. وویس بازاریاب صرفاً پاسخ امتحانی است: ابتدا آن را دقیق به فارسی پیاده کن، سپس مشابهت معنایی مفاهیم و اجرای روش‌های PDF را بسنج، نه شباهت لفظی یا تقلید کلمات انگلیسی.',
    'امتیاز به لهجه، جنسیت، سن، روانی صدا یا تطابق لفظی با پادکست نده. اصطلاحات کتاب می‌توانند با بیان طبیعی فارسی بازگویی شوند. پاسخ‌های منطقی جایگزین را در صورت انطباق با اصول PDF بپذیر. ادعاهای خلاف منبع، ساختن مشتری قبلی یا آمار ناموجود را امتیاز مثبت نده.',
@@ -146,12 +172,7 @@ async function assess(ctx,rep,c,p,entry,media){
    'برای بازخورد، صفحه یا تیتر مرتبط از متن منبع را در feedback ذکر کن تا مدیر قابل ردگیری باشد. نمره ۰ تا ۱۰۰ و نتیجه فقط براساس PDF فصل. فقط JSON معتبر با کلیدهای transcript,score,feedback,missed,better_answer بده.'].join('\n');
   const claimed=await run(db,"UPDATE sales_academy_answers SET status='submitted' WHERE id=? AND status='received'",entry.id);
   must(claimed.meta?.changes===1,'فایل قبلاً ارسال شده',409);sent=true;
-  const url=(env.APP_ORIGIN||ctx.origin)+'/api/sales-audio/'+tmp.slice(16);
-  const r=await fetch('https://api.kie.ai/gemini-3-pro/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({stream:false,include_thoughts:false,reasoning_effort:'low',response_format:gradeFormat,messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}]}),signal:AbortSignal.timeout(60000)});
-  const raw=await r.text();responded=true;
-  must(r.ok,'خطای HTTP سرویس ارزیابی: '+r.status,502);
-  let j;try{j=JSON.parse(raw)}catch{must(false,'پاسخ سرویس ارزیابی JSON معتبر نیست',502)}
-  const grade=extractAcademyGrade(j);
+  const grade=await requestAcademyGrade(env,url,prompt,fetch,()=>{responded=true});
   await run(db,"UPDATE sales_academy_answers SET status='success',score=?,transcript=?,feedback=?,finished_at=? WHERE id=? AND status='submitted'",grade.score,grade.transcript,grade.feedback,Date.now(),entry.id);
   const now=await get(db,'SELECT * FROM sales_academy_progress WHERE marketer_id=? AND chapter_no=?',rep,c.chapter_no);
   if(!now||now.chapter_version!==c.version||now.question_idx!==p.question_idx){await ctx.say('این پاسخ ارزیابی شد اما فصل تغییر کرده است؛ نتیجه فقط در سوابق نگه داشته شد.');return}
@@ -170,7 +191,7 @@ async function assess(ctx,rep,c,p,entry,media){
   const uncertain=sent&&!responded;
   await run(db,"UPDATE sales_academy_answers SET status=?,error_code=?,finished_at=? WHERE id=? AND status IN ('received','submitted')",uncertain?'uncertain':'failed',cut(e.message,140),Date.now(),entry.id).catch(()=>{});
   await ctx.say((uncertain?'⚠️ وضعیت درخواست نامشخص است؛ برای جلوگیری از هزینه دوباره، مدیر باید آن را بررسی کند.':'⚠️ ارزیابی این پاسخ کامل نشد. نمره‌ای ثبت نشده؛ یک وویس جدید برای همین سؤال بفرست. درخواست قبلی خودکار تکرار نمی‌شود.')+'\nشناسه: '+entry.id.slice(0,8)+'\n'+cut(e.message,140)).catch(()=>{});
- }finally{if(tmp)await env.KV.delete(tmp).catch(()=>{})}
+ }
 }
 export async function academyMessage(ctx,m,text,rep){
  if(text==='/academy'||text==='/training'){await academyStart(ctx,rep);return true}
