@@ -115,14 +115,15 @@ export async function followupStats(db,marketerId='',now=nowMs()){
 }
 export async function tickSalesFollowups(env,now=nowMs()){
  if(!env.DB||!env.TELEGRAM_BOT_TOKEN)return {sent:0};
- const due=await all(env.DB,"SELECT l.id,l.salon_name,l.contact_name,l.phone,l.next_followup_at,l.followup_reason,l.assigned_marketer_id,b.chat_id FROM sales_phone_leads l JOIN sales_call_bot_links b ON b.marketer_id=l.assigned_marketer_id JOIN marketers m ON m.id=l.assigned_marketer_id WHERE m.active=1 AND b.chat_id IS NOT NULL AND l.status='followup' AND l.next_followup_at<=? AND l.reminder_sent_at IS NULL ORDER BY l.next_followup_at ASC LIMIT 30",now);
+ const due=await all(env.DB,"SELECT l.id,l.salon_name,l.contact_name,l.phone,l.next_followup_at,l.followup_reason,l.short_report,l.assigned_marketer_id,b.chat_id FROM sales_phone_leads l JOIN sales_call_bot_links b ON b.marketer_id=l.assigned_marketer_id JOIN marketers m ON m.id=l.assigned_marketer_id WHERE m.active=1 AND b.chat_id IS NOT NULL AND l.status='followup' AND l.next_followup_at<=? AND l.reminder_sent_at IS NULL ORDER BY l.next_followup_at ASC LIMIT 30",now);
  let sent=0;
  for(const x of due){
   const result=await run(env.DB,"UPDATE sales_phone_leads SET reminder_sent_at=? WHERE id=? AND status='followup' AND next_followup_at=? AND reminder_sent_at IS NULL",now,x.id,x.next_followup_at);
   if(!result.meta?.changes)continue;
   try{
-   await call(env,'telegram','sendMessage',{chat_id:x.chat_id,text:'⏰ موعد پیگیری مزون رسید!\n🏬 '+x.salon_name+'\n👤 '+(x.contact_name||'نامشخص')+'\n📱 '+x.phone+'\n📅 '+whenLabel(x.next_followup_at)+'\n📌 '+(followupLabel[x.followup_reason]||'پیگیری')+'\n\n/next را بزن؛ این پرونده در صف اولویت دارد.',reply_markup:{inline_keyboard:[[{text:'📞 دریافت پیگیری سررسیدشده',callback_data:'sl:next'}]]}});
+   await call(env,'telegram','sendMessage',{chat_id:x.chat_id,text:'⏰ موعد پیگیری مزون رسید!\n🏬 '+x.salon_name+'\n👤 '+(x.contact_name||'نامشخص')+'\n📱 '+x.phone+'\n📅 '+whenLabel(x.next_followup_at)+'\n📌 '+(followupLabel[x.followup_reason]||'پیگیری')+(x.short_report?'\n📝 گزارش قبلی: '+x.short_report.slice(0,240):'')+'\n\n/next را بزن؛ این پرونده در صف اولویت دارد.',reply_markup:{inline_keyboard:[[{text:'📞 دریافت پیگیری سررسیدشده',callback_data:'sl:next'}]]}});
    sent++;
+   await addHistory(env.DB,x.id,x.assigned_marketer_id,'reminder_sent','یادآوری پیگیری برای بازاریاب ارسال شد',x.next_followup_at,now).catch(()=>{});
   }catch(e){
    // Restoring NULL permits a later retry; Telegram may already have delivered it if response timed out.
    await run(env.DB,"UPDATE sales_phone_leads SET reminder_sent_at=NULL WHERE id=? AND status='followup' AND reminder_sent_at=?",x.id,now).catch(()=>{});
@@ -140,4 +141,13 @@ export async function leadHistory(db,leadId,marketerId=''){
  const history=await all(db,'SELECT event,description,due_at,created_at FROM sales_phone_history WHERE lead_id=? ORDER BY created_at DESC LIMIT 100',leadId);
  const calls=await all(db,'SELECT id,status,created_at,duration_seconds,analysis FROM sales_call_reports WHERE phone_lead_id=? ORDER BY created_at DESC LIMIT 25',leadId);
  return {lead,history,calls};
+}
+
+export async function showCurrentHistory(ctx,marketerId){
+ const lead=await get(ctx.db,"SELECT id,salon_name,phone FROM sales_phone_leads WHERE assigned_marketer_id=? AND status IN ('active','awaiting_outcome') ORDER BY claimed_at LIMIT 1",marketerId);
+ if(!lead){await ctx.say('پرونده فعالی وجود ندارد. ابتدا /next را بزن.');return}
+ const d=await leadHistory(ctx.db,lead.id,marketerId);
+ const events=d.history.map(x=>'• '+whenLabel(x.created_at)+' — '+x.description+(x.due_at?' | موعد: '+whenLabel(x.due_at):'')).slice(0,12);
+ const calls=d.calls.slice(0,5).map(x=>{let a={};try{a=JSON.parse(x.analysis||'{}')}catch{}return '🎧 '+whenLabel(x.created_at)+' — '+String(a.summary||x.status).slice(0,220)});
+ await ctx.say(('📂 سابقه مزون «'+lead.salon_name+'»\n'+lead.phone+'\n\n'+[...events,...calls].join('\n')+'\n\nآخرین یادداشت: '+(d.lead.short_report||'ثبت نشده')).slice(0,3800));
 }
