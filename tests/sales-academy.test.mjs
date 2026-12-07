@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeChapter,parseGrade,PASS_SCORE} from '../worker/sales-academy.js';
+import {normalizeChapter,parseGrade,PASS_SCORE,extractAcademyGrade} from '../worker/sales-academy.js';
 const sample={
  chapter_no:1,title:'فصل شناخت مشتری مزون',
  source_title:'منبع آموزشی مورد تأیید مدیر',
@@ -34,4 +34,16 @@ test('bot is gated before any sales number can be claimed',()=>{
  assert.match(bot,/academyGate\(ctx.db,rep.marketer_id\)/);
  assert.match(router,/academyCallback\(ctx,u.callback_query\)/);
  assert.match(schema,/UNIQUE\(marketer_id,telegram_file_unique_id\)/);
+});
+
+test('KIE grade response accepts structured content and rejects provider errors',()=>{
+ const grade={transcript:'سلام، وقت شما بخیر. برای معرفی تماس گرفتم.',score:82,feedback:'پاسخ مناسب و محترمانه است',missed:'',better_answer:''};
+ const wrap=content=>({choices:[{message:{content},finish_reason:'stop'}]});
+ assert.equal(extractAcademyGrade(wrap(JSON.stringify(grade))).score,82);
+ assert.equal(extractAcademyGrade(wrap(grade)).score,82);
+ assert.equal(extractAcademyGrade(wrap([{type:'text',text:JSON.stringify(grade)}])).score,82);
+ assert.throws(()=>extractAcademyGrade({code:429,msg:'error'}),/429/);
+ assert.throws(()=>extractAcademyGrade(wrap('not valid JSON')));
+ assert.throws(()=>extractAcademyGrade(wrap({...grade,score:null})));
+ assert.throws(()=>extractAcademyGrade({choices:[{message:{content:JSON.stringify(grade)},finish_reason:'length'}]}));
 });
