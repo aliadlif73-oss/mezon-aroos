@@ -1,7 +1,7 @@
 
 import {uid,must,digits} from './domain.js';
 import {call} from './telegram.js';
-import {beginFollowup,followupKeys,outcomeKeys,setOutcomePending,closeLead,addHistory,whenLabel,followupLabel,defaultFollowupTime,scheduleFollowup,parseFollowupTime,showFollowupQueue} from './sales-followups.js';
+import {beginFollowup,followupKeys,outcomeKeys,setOutcomePending,closeLead,addHistory,whenLabel,followupLabel,followupGuidance,defaultFollowupTime,scheduleFollowup,parseFollowupTime,showFollowupQueue} from './sales-followups.js';
 const get=(db,sql,...x)=>db.prepare(sql).bind(...x).first();
 const run=(db,sql,...x)=>db.prepare(sql).bind(...x).run();
 const all=async(db,sql,...x)=>(await db.prepare(sql).bind(...x).all()).results;
@@ -164,7 +164,7 @@ export async function handleFollowupCallback(ctx,query){
    const reason=parts[2];
    try{
     await beginFollowup(ctx.db,rep.marketer_id,active.id,reason);
-    await ctx.say('📅 برای «'+active.salon_name+'»، علت پیگیری «'+(followupLabel[reason]||'پیگیری')+'» ثبت موقت شد.\nزمان دقیق تماس مجدد را انتخاب کن. بدون تاریخ، پرونده بسته نمی‌شود.',{reply_markup:followupKeys(active.id)});
+    await ctx.say('📅 برای «'+active.salon_name+'»، علت پیگیری «'+(followupLabel[reason]||'پیگیری')+'» ثبت موقت شد.\n'+(followupGuidance[reason]||'')+'\nزمان دقیق تماس مجدد را انتخاب کن. بدون تاریخ، پرونده بسته نمی‌شود.',{reply_markup:followupKeys(active.id)});
    }catch(e){await ctx.say('⚠️ '+e.message)}
   }else{
    try{
