@@ -9,7 +9,7 @@ import {normalizeDressPhoto} from './dress-background.js';
 import {makeSalesVoiceLink,voiceLinkState,adminCalls,repCalls} from './sales-call-ai.js';
 import {importPhoneLeads,adminLeadList,leadCounts} from './sales-leads.js';
 import {followupStats,leadHistory} from './sales-followups.js';
-import {saveChapter,adminChapters,adminAcademyReport,academyGate,draftChapterQuestions} from './sales-academy.js';
+import {saveChapter,setChapterAudio,adminChapters,adminAcademyReport,academyGate,draftChapterQuestions} from './sales-academy.js';
 import {PLAN_MONTHS,addPlanMonths,subscriptionState} from './subscriptions.js';
 
 const enc=new TextEncoder();
@@ -107,9 +107,30 @@ export async function salesApi(req,env){
  must(req.method==='GET'||post,'متد مجاز نیست',405);
  if(post){
   must(req.headers.get('origin')===u.origin,'نشانی درخواست مجاز نیست',403);
-  must(Number(req.headers.get('content-length')||0)<6000000,'فایل یا درخواست بزرگ‌تر از حد مجاز است',413);
+  must(Number(req.headers.get('content-length')||0)<(p==='/api/sales/admin/academy/audio'?22000000:6000000),'فایل یا درخواست بزرگ‌تر از حد مجاز است',413);
  }
  const body=async()=>req.json().catch(()=>({}));
+ if(p==='/api/sales/admin/academy/audio'&&post){
+  await owner(req,env);
+  must(env.TELEGRAM_BOT_TOKEN,'ربات تلگرام پیکربندی نشده',503);
+  const type=req.headers.get('content-type')||'';
+  must(type.includes('multipart/form-data'),'فایل صوتی را با فرم ارسال کنید',415);
+  const f=await req.formData(),chapterNo=Number(f.get('chapter_no')),audio=f.get('audio');
+  must(Number.isInteger(chapterNo)&&chapterNo>=1&&chapterNo<=30,'شماره فصل معتبر نیست',400);
+  must(audio instanceof File&&audio.size>=1024&&audio.size<=20000000,'فایل صوتی معتبر با حجم حداکثر ۲۰ مگابایت انتخاب کن',413);
+  const mime=String(audio.type||'').toLowerCase().split(';')[0],filename=String(audio.name||'').toLowerCase();
+  must(['audio/mpeg','audio/mp3','audio/mp4','audio/x-m4a','audio/m4a','audio/ogg','audio/wav','audio/x-wav','application/octet-stream'].includes(mime)&&/\.(mp3|m4a|ogg|wav)$/.test(filename),'فقط صوت MP3، M4A، OGG یا WAV مجاز است',415);
+  must(await first(db,'SELECT chapter_no FROM sales_academy_chapters WHERE chapter_no=?',chapterNo),'ابتدا فصل را از روی منبع واقعی ثبت کن',404);
+  const chat=await first(db,"SELECT chat_id FROM owner_chats WHERE platform='telegram' ORDER BY created_at DESC LIMIT 1");
+  must(chat?.chat_id,'ابتدا تلگرام مدیر را از بخش هشدار و ربات در ادمین آینه به ربات متصل کن',409);
+  const form=new FormData();form.append('chat_id',chat.chat_id);form.append('caption','فایل آموزشی فصل '+chapterNo+' آکادمی فروش آینه — بارگذاری توسط ادمین');form.append('audio',audio,filename);
+  const response=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/sendAudio',{method:'POST',body:form,signal:AbortSignal.timeout(90000)});
+  const result=await response.json().catch(()=>({}));
+  must(response.ok&&result.ok&&result.result?.audio?.file_id,'ارسال فایل به تلگرام موفق نبود: '+String(result.description||response.status).slice(0,120),502);
+  const duration=Number(result.result.audio.duration);
+  must(Number.isInteger(duration)&&duration>=30&&duration<=3600,'مدت فایل معتبر نیست؛ فقط فایل ۳۰ ثانیه تا یک ساعت مجاز است',400);
+  return J(await setChapterAudio(db,chapterNo,result.result.audio.file_id,duration));
+ }
  if(p==='/api/sales/admin/academy/chapters'&&req.method==='GET'){await owner(req,env);return J({chapters:await adminChapters(db)});}
  if(p==='/api/sales/admin/academy/draft-questions'&&post){await owner(req,env);return J(await draftChapterQuestions(env,await body()));}
  if(p==='/api/sales/admin/academy/chapter'&&post){await owner(req,env);return J(await saveChapter(db,await body()));}
