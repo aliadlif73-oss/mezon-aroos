@@ -122,7 +122,7 @@ export async function salesApi(req,env){
  if(p==='/api/sales/admin/calls'&&req.method==='GET'){await owner(req,env);return J({calls:await adminCalls(db,60)});}
  if(p==='/api/sales/admin'&&req.method==='GET'){
   await owner(req,env);
-  return J({users:await many(db,'SELECT m.id,m.name,m.username,m.active,m.created_at,m.updated_at,m.initial_credits,COUNT(ms.salon_id) AS salons, SUM(CASE WHEN ms.stage=\'won\' THEN 1 ELSE 0 END) AS won, SUM(CASE WHEN ms.stage=\'demo\' THEN 1 ELSE 0 END) AS demos, SUM(CASE WHEN ms.stage=\'negotiation\' THEN 1 ELSE 0 END) AS negotiating FROM marketers m LEFT JOIN marketer_salons ms ON ms.marketer_id=m.id GROUP BY m.id ORDER BY m.created_at DESC')});
+  return J({users:await many(db,'SELECT m.id,m.name,m.username,m.active,m.created_at,m.updated_at,m.initial_credits,(SELECT CASE WHEN l.chat_id IS NULL THEN 0 ELSE 1 END FROM sales_call_bot_links l WHERE l.marketer_id=m.id) AS telegram_connected,COUNT(ms.salon_id) AS salons, SUM(CASE WHEN ms.stage=\'won\' THEN 1 ELSE 0 END) AS won, SUM(CASE WHEN ms.stage=\'demo\' THEN 1 ELSE 0 END) AS demos, SUM(CASE WHEN ms.stage=\'negotiation\' THEN 1 ELSE 0 END) AS negotiating FROM marketers m LEFT JOIN marketer_salons ms ON ms.marketer_id=m.id GROUP BY m.id ORDER BY m.created_at DESC')});
  }
  if(p==='/api/sales/admin/create'&&post){
   await owner(req,env);
@@ -135,6 +135,15 @@ export async function salesApi(req,env){
   const id=uid(),s=salt(),now=Date.now();
   await exec(db,'INSERT INTO marketers(id,name,username,password_salt,password_hash,active,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)',id,name,username,s,await passHash(password,s),now,now);
   return J({ok:true,id,username,password,initial_credits:10}); // Shown only once after creation, never persisted as plaintext.
+ }
+ if(p==='/api/sales/admin/telegram-link'&&post){
+  await owner(req,env);
+  const b=await body(),id=String(b.id||'');
+  must(/^[a-f0-9-]{36}$/.test(id),'شناسه بازاریاب معتبر نیست',400);
+  const rep=await first(db,'SELECT id,name,username FROM marketers WHERE id=? AND active=1',id);
+  must(rep,'بازاریاب فعال یافت نشد',404);
+  const result=await makeSalesVoiceLink(db,rep,env);
+  return J({...result,marketer_name:rep.name,username:rep.username});
  }
  if(p==='/api/sales/admin/credits'&&post){
   await owner(req,env);
