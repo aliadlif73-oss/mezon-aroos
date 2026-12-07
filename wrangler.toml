@@ -50,3 +50,7 @@ binding = "IMAGES"
 
 [assets]
 directory = "./public"
+
+# Persian speech recognition for sales academy.
+[ai]
+binding = "AI"
