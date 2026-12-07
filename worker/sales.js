@@ -129,7 +129,7 @@ export async function salesApi(req,env){
   must(response.ok&&result.ok&&result.result?.audio?.file_id,'ارسال فایل به تلگرام موفق نبود: '+String(result.description||response.status).slice(0,120),502);
   const duration=Number(result.result.audio.duration);
   must(Number.isInteger(duration)&&duration>=30&&duration<=3600,'مدت فایل معتبر نیست؛ فقط فایل ۳۰ ثانیه تا یک ساعت مجاز است',400);
-  return J(await setChapterAudio(db,chapterNo,result.result.audio.file_id,duration));
+  return J(await setChapterAudio(db,chapterNo,result.result.audio.file_id,duration,true));
  }
  if(p==='/api/sales/admin/academy/chapters'&&req.method==='GET'){await owner(req,env);return J({chapters:await adminChapters(db)});}
  if(p==='/api/sales/admin/academy/draft-questions'&&post){await owner(req,env);return J(await draftChapterQuestions(env,await body()));}
