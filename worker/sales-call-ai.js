@@ -150,5 +150,10 @@ export async function salesAudioFile(req,env,opaque){
  must(o.value,'لینک فایل صوتی منقضی شده است',404);
  return new Response(o.value,{headers:{'Content-Type':o.metadata?.mime||'audio/mpeg','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'}});
 }
+export async function maintainSalesCalls(db,now=Date.now()){
+ // Never silently re-submit tasks whose provider outcome is uncertain; preserve evidence.
+ await run(db,"UPDATE sales_call_reports SET status='uncertain',error_code='stale_processing',finished_at=? WHERE status IN ('received','submitted') AND created_at<?",now,now-20*60000);
+ await run(db,'DELETE FROM sales_call_reports WHERE created_at<?',now-30*86400000);
+}
 export const adminCalls=(db,limit=60)=>all(db,'SELECT c.id,c.created_at,c.status,c.salon_name,c.duration_seconds,c.transcript,c.analysis,c.error_code,c.credits_consumed,m.name marketer FROM sales_call_reports c JOIN marketers m ON m.id=c.marketer_id ORDER BY c.created_at DESC LIMIT ?',Math.min(100,limit));
 export const repCalls=(db,rep)=>all(db,'SELECT id,created_at,status,salon_name,duration_seconds,analysis,error_code FROM sales_call_reports WHERE marketer_id=? ORDER BY created_at DESC LIMIT 40',rep.id);
