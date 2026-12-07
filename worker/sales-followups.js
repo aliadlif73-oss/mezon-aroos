@@ -131,3 +131,13 @@ export async function tickSalesFollowups(env,now=nowMs()){
  }
  return {sent};
 }
+
+export async function leadHistory(db,leadId,marketerId=''){
+ const clause=marketerId?' AND l.assigned_marketer_id=?':'';
+ const args=marketerId?[leadId,marketerId]:[leadId];
+ const lead=await get(db,'SELECT l.id,l.salon_name,l.contact_name,l.phone,l.status,l.followup_reason,l.next_followup_at,l.followup_count,l.short_report FROM sales_phone_leads l WHERE l.id=?'+clause,...args);
+ must(lead,'پرونده موردنظر پیدا نشد',404);
+ const history=await all(db,'SELECT event,description,due_at,created_at FROM sales_phone_history WHERE lead_id=? ORDER BY created_at DESC LIMIT 100',leadId);
+ const calls=await all(db,'SELECT id,status,created_at,duration_seconds,analysis FROM sales_call_reports WHERE phone_lead_id=? ORDER BY created_at DESC LIMIT 25',leadId);
+ return {lead,history,calls};
+}
