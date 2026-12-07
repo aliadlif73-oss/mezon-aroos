@@ -114,6 +114,8 @@ export async function salesApi(req,env){
  if(p==='/api/sales/admin/academy/draft-questions'&&post){await owner(req,env);return J(await draftChapterQuestions(env,await body()));}
  if(p==='/api/sales/admin/academy/chapter'&&post){await owner(req,env);return J(await saveChapter(db,await body()));}
  if(p==='/api/sales/admin/academy/report'&&req.method==='GET'){await owner(req,env);return J(await adminAcademyReport(db));}
+ if(p==='/api/sales/admin/academy/release-uncertain'&&post){await owner(req,env);const b=await body(),id=String(b.answer_id||'');must(/^[a-f0-9-]{36}$/.test(id),'شناسه ارزیابی نامعتبر است',400);const row=await first(db,'SELECT id,status FROM sales_academy_answers WHERE id=?',id);must(row&&row.status==='uncertain','فقط پاسخ‌های نامشخص پس از بررسی دستی قابل آزادسازی‌اند',409);const changed=await exec(db,"UPDATE sales_academy_answers SET status='failed',error_code='owner_released_after_provider_check',finished_at=? WHERE id=? AND status='uncertain'",Date.now(),id);return J({ok:!!changed.meta?.changes,answer_id:id,note:'مدیر پس از بررسی دستی نتیجه نامشخص KIE را آزاد کرد؛ بازاریاب می‌تواند وویس جدید ارسال کند.'});}
+
  if(p==='/api/sales/admin/phone-leads/history'&&req.method==='GET'){await owner(req,env);return J(await leadHistory(db,String(u.searchParams.get('id')||'')));}
  if(p==='/api/sales/admin/phone-leads'&&req.method==='GET'){await owner(req,env);return J({leads:await adminLeadList(db),counts:await leadCounts(db),followups:await followupStats(db),marketers:await many(db,'SELECT id,name,username FROM marketers WHERE active=1 ORDER BY name')});}
  if(p==='/api/sales/admin/phone-leads/import'&&post){await owner(req,env);const b=await body();return J(await importPhoneLeads(db,String(b.marketer_id||''),b.leads));}
