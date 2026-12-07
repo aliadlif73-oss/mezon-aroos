@@ -180,3 +180,25 @@ export async function adminAcademyReport(db){
  const answers=await all(db,'SELECT marketer_id,chapter_no,question_idx,status,score,feedback,created_at FROM sales_academy_answers ORDER BY created_at DESC LIMIT 150');
  return {chapters,progress:progress.map(x=>({...x,scores:parse(x.scores_json),scores_json:undefined})),answers};
 }
+
+export async function draftChapterQuestions(env,input){
+ const source_text=cut(input?.source_text,14000),source_title=cut(input?.source_title,150),chapter_title=cut(input?.title,110);
+ must(source_text.trim().length>=120&&source_title.trim().length>=3&&chapter_title.trim().length>=3,'منبع واقعی فصل، عنوان منبع و عنوان فصل لازم است',400);
+ must(env.KIE_API_KEY,'کلید KIE در سرور تنظیم نشده',503);
+ const prompt=[
+  'تو طراح آزمون شفاهی فروش تلفنی B2B برای پلتفرم آینه و مزون‌های لباس عروس ایران هستی.',
+  'از متن دقیق منبعِ داده‌شده، دقیقاً سه پرسش چالشی و واقعی از زبان مشتری استخراج کن؛ هیچ ادعایی خارج از منبع اضافه نکن.',
+  'هر پرسش را مثل اعتراض یا درخواست خودِ مدیر مزون بنویس. برای هر سؤال، پاسخ ایده‌آل و ۲ تا ۴ معیار قابل ارزیابی مبتنی بر منبع تولید کن.',
+  'دقت: هیچ قیمت، قابلیت یا تضمین غیرمستند نساز؛ اگر منبع درباره آن ساکت است، سؤال را بر اساس مهارت‌های مستند طرح کن.',
+  'متن منبع: '+source_title+' | '+chapter_title+'\n'+source_text,
+  'خروجی فقط JSON معتبر به شکل {"questions":[{"customer":"...", "ideal_answer":"...", "criteria":["...","..."]}]}'
+ ].join('\n');
+ const r=await fetch('https://api.kie.ai/gemini-3-pro/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({stream:false,messages:[{role:'user',content:prompt}]}),signal:AbortSignal.timeout(55000)});
+ const data=await r.json().catch(()=>({}));
+ must(r.ok&&!data.error,'دریافت پرسش از KIE ناموفق بود',502);
+ const raw=data.choices?.[0]?.message?.content;
+ const response=typeof raw==='string'?raw:Array.isArray(raw)?raw.map(x=>x.text||'').join(''):'';
+ let obj;try{obj=JSON.parse(response)}catch{const i=response.indexOf('{'),j=response.lastIndexOf('}');must(i>=0&&j>i,'فرمت سؤالات از AI نامعتبر است',502);obj=JSON.parse(response.slice(i,j+1))}
+ const validated=normalizeChapter({chapter_no:1,title:chapter_title,source_title,source_text,questions:obj.questions,audio_duration:120});
+ return {questions:validated.questions,source_title,title:chapter_title,draft:true,note:'سؤالات صرفاً پیش‌نویس‌اند؛ مدیر باید تطابق با متن و فایل صوتی را قبل از انتشار تأیید کند.'};
+}
