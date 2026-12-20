@@ -7,7 +7,7 @@ const parse=s=>{try{return JSON.parse(s||'[]')}catch{return []}};
 const cut=(s,n=600)=>String(s||'').slice(0,n);
 const sound=m=>m.voice||m.audio||(m.document&&(/audio\//.test(m.document.mime_type||'')||/\.(mp3|m4a|ogg|wav)$/i.test(m.document.file_name||''))?m.document:null);
 
-const BOOK_CHAPTERS={
+export const BOOK_CHAPTERS={
  4:{
   title:'۱۸ اعتراض رایج و روش مدیریت آن‌ها',
   source_title:'Cold Calling Sucks — Chapter 4: 18 Objections and How to Handle Them (pp. 92–129)',
