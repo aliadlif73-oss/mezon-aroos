@@ -188,10 +188,10 @@ async function assess(ctx,rep,c,p,entry,media){
    'منبع: '+c.source_title,'متن درس: '+c.source_text,'سؤال مشتری: '+q.customer,'پاسخ مرجع: '+q.ideal_answer,'معیارها: '+q.criteria.join('؛ '),
    'نمره ۰ تا ۱۰۰ با اوزان صحت محتوا ۵۰، پاسخ به اعتراض ۳۰، جمع‌بندی و اقدام بعدی ۲۰.',
    'برای بازخورد، صفحه یا تیتر مرتبط از متن منبع را در feedback ذکر کن تا مدیر قابل ردگیری باشد. نمره ۰ تا ۱۰۰ و نتیجه فقط براساس PDF فصل. فقط JSON معتبر با کلیدهای transcript,score,feedback,missed,better_answer بده.'].join('\n');
-  const claimed=await run(db,"UPDATE sales_academy_answers SET status='submitted' WHERE id=? AND status='received'",entry.id);
+  const claimed=await run(db,"UPDATE sales_academy_answers SET status='submitted' WHERE id=? AND status='received' AND created_at=?",entry.id,entry.createdAt);
   must(claimed.meta?.changes===1,'فایل قبلاً ارسال شده',409);sent=true;
   const grade=await gradeAcademyTranscript(env,transcript,prompt,fetch,()=>{responded=true});
-  const saved=await run(db,"UPDATE sales_academy_answers SET status='success',score=?,transcript=?,feedback=?,finished_at=? WHERE id=? AND status='submitted'",grade.score,grade.transcript,grade.feedback,Date.now(),entry.id);
+  const saved=await run(db,"UPDATE sales_academy_answers SET status='success',score=?,transcript=?,feedback=?,finished_at=? WHERE id=? AND status='submitted' AND created_at=?",grade.score,grade.transcript,grade.feedback,Date.now(),entry.id,entry.createdAt);
   // A newer voice may have superseded this attempt while AI was processing it.
   if(!saved.meta?.changes)return;
   const now=await get(db,'SELECT * FROM sales_academy_progress WHERE marketer_id=? AND chapter_no=?',rep,c.chapter_no);
@@ -210,7 +210,7 @@ async function assess(ctx,rep,c,p,entry,media){
   }
  }catch(e){
   // Never leave an unknown state locking the chapter. Retries are user-initiated.
-  const failed=await run(db,"UPDATE sales_academy_answers SET status='failed',error_code=?,finished_at=? WHERE id=? AND status IN ('received','submitted')",cut(e.message,140),Date.now(),entry.id).catch(()=>null);
+  const failed=await run(db,"UPDATE sales_academy_answers SET status='failed',error_code=?,finished_at=? WHERE id=? AND status IN ('received','submitted') AND created_at=?",cut(e.message,140),Date.now(),entry.id,entry.createdAt).catch(()=>null);
   if(failed?.meta?.changes)await ctx.say('⚠️ ارزیابی این پاسخ انجام نشد؛ بدون شروع دوباره آزمون، همین ویس یا ویس دیگری برای همین سؤال بفرست.\nشناسه پیگیری: '+entry.id.slice(0,8)).catch(()=>{});
  }
 }
@@ -238,9 +238,9 @@ export async function academyMessage(ctx,m,text,rep){
  if(previous){
   // The same Telegram file is safe to retry after an interrupted or failed attempt.
   await run(ctx.db,"UPDATE sales_academy_answers SET status='received',chapter_no=?,chapter_version=?,question_idx=?,score=NULL,transcript=NULL,feedback=NULL,error_code=NULL,created_at=?,finished_at=NULL WHERE id=? AND marketer_id=?",c.chapter_no,c.version,p.question_idx,now,previous.id,rep);
-  entry={id:previous.id};
+  entry={id:previous.id,createdAt:now};
  }else{
-  entry={id:uid()};
+  entry={id:uid(),createdAt:now};
   await run(ctx.db,"INSERT INTO sales_academy_answers(id,marketer_id,chapter_no,chapter_version,question_idx,telegram_file_unique_id,status,created_at) VALUES(?,?,?,?,?,?,'received',?)",entry.id,rep,c.chapter_no,c.version,p.question_idx,unique,now);
  }
  await ctx.say('🎙 وویس ثبت شد. در حال تبدیل صوت به متن و امتیازدهی بر اساس محتوای فصل هستم.');
