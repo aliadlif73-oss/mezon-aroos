@@ -89,11 +89,11 @@ test('academy evaluates short voice answers and does not hard-lock on duration o
  const short=parseGrade({transcript:'بله',score:15,feedback:'نیاز به توضیح بیشتر دارد',missed:'نیازسنجی',better_answer:'ابتدا سؤال بپرس'});
  assert.equal(short.score,15);
  const source=readFileSync(new URL('../worker/sales-academy.js',import.meta.url),'utf8');
- assert.doesNotMatch(source,/media\\.duration\\)>=10/);
- assert.match(source,/superseded by newer answer/);
- assert.match(source,/created_at=\\?/);
- assert.match(source,/await question\\(ctx,c,p\\.question_idx\\+1\\)/);
- assert.match(source,/await question\\(ctx,c,0\\)/);
+  assert.equal(source.includes('media.duration)>=10'),false);
+  assert.ok(source.includes('superseded by newer answer'));
+  assert.ok(source.includes('created_at=?'));
+  assert.ok(source.includes('await question(ctx,c,p.question_idx+1)'));
+  assert.ok(source.includes('await question(ctx,c,0)'));
 });
 
 
