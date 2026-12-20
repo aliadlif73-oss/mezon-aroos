@@ -663,43 +663,8 @@ function academyCard(){
      probe.src=objectUrl;
      setTimeout(finishProbe,2500);
     }});
-    // Chapters 4–9 start as empty slots. The actual chapter text must be supplied
-    // before AI is allowed to propose any source-grounded exam questions.
-    var sourceEditor=null;
-    if(c.chapter_no>=4&&c.chapter_no<=9){
-     var chapterTitle=el('input',{type:'text',placeholder:'عنوان واقعی فصل '+c.chapter_no,'aria-label':'عنوان فصل '+c.chapter_no});
-     chapterTitle.value=c.draft_slot?'':(c.title||'');
-     var sourceTitle=el('input',{type:'text',placeholder:'نام کتاب یا منبع اصلی','aria-label':'منبع فصل '+c.chapter_no});
-     sourceTitle.value=c.source_title||'';
-     var sourceText=el('textarea',{rows:'8',placeholder:'متن کامل واقعی همین فصل را اینجا قرار بده؛ آزمون فقط از این متن ساخته می‌شود.','aria-label':'متن مرجع فصل '+c.chapter_no});
-     sourceText.value=c.source_text||'';
-     var sourceStatus=el('p',{class:'muted',role:'status',text:c.draft_slot?'ابتدا متن واقعی فصل را وارد کن تا سؤالات مستند ساخته شوند.':'برای تغییر منبع، دوباره سؤالات همین فصل را بازسازی و ذخیره کن.'});
-     var sourceButton=el('button',{class:'btn btn--ghost',type:'button',text:'تولید آزمون از متن فصل و ذخیره',onclick:function(){
-      var title=chapterTitle.value.trim(),ref=sourceTitle.value.trim(),raw=sourceText.value.trim();
-      if(title.length<3||ref.length<3||raw.length<120){sourceStatus.textContent='⚠️ عنوان فصل، نام منبع و حداقل ۱۲۰ نویسه متن واقعی همان فصل لازم است.';return}
-      sourceButton.disabled=true;sourceStatus.textContent='در حال ساخت سؤالات فقط بر اساس متن واردشده…';
-      api('/api/sales/admin/academy/draft-questions',{title:title,source_title:ref,source_text:raw}).then(function(d){
-       if(!Array.isArray(d.questions)||d.questions.length<2)throw Error('سؤالات معتبر از متن ساخته نشدند.');
-       return api('/api/sales/admin/academy/chapter',{
-        chapter_no:c.chapter_no,title:title,source_title:ref,source_text:raw,
-        questions:d.questions,audio_duration:Math.max(30,Number(c.audio_duration)||120),
-        published:false
-       });
-      }).then(function(){
-       sourceStatus.textContent='✅ متن واقعی و سؤالات فصل ذخیره شد؛ حالا فایل صوتی همین فصل را بارگذاری کن.';
-       load();
-      }).catch(function(e){sourceStatus.textContent='❌ '+e.message;sourceButton.disabled=false});
-     }});
-     sourceEditor=el('div',{class:'stack'},[
-      h('strong','منبع آزمون فصل '+c.chapter_no+' (ضروری)'),
-      chapterTitle,sourceTitle,sourceText,sourceButton,sourceStatus
-     ]);
-    }
-    if(c.draft_slot){
-     button.disabled=true;
-     button.textContent='ابتدا متن فصل و آزمون را ثبت کن';
-     file.disabled=true;
-    }
+    // The book is already the exam source. The owner only uploads the matching podcast.
+    var examInfo=el('div',{class:'notice',text:'📖 آزمون آماده از متن کتاب — '+(c.questions||[]).length+' سؤال شفاهی. فقط فایل پادکست این فصل را بارگذاری کن.'});
     rows.append(el('div',{class:'salon stack'},[
      el('div',{class:'grow'},[
       h('strong','فصل '+c.chapter_no+': '+c.title),
@@ -707,7 +672,7 @@ function academyCard(){
       h('small','آزمون: '+(c.questions||[]).length+' سؤال وویسی')
      ]),
      state,
-     sourceEditor,
+     examInfo,
      el('div',{class:'stack'},[file,button,meter,percent])
     ]));
    });
@@ -715,7 +680,7 @@ function academyCard(){
  }
  root.append(
   h('h2','آکادمی فروش تلفنی — مدیریت فصل‌ها'),
-  h('p','فصل‌های ۴ تا ۹ آماده تکمیل هستند: ابتدا متن واقعی هر فصل را وارد و سؤالات مبتنی بر همان متن را ثبت کن؛ سپس فایل صوتی‌اش را بارگذاری و منتشر کن. هیچ آزمونی برای فصل بدون منبع ساخته یا فعال نمی‌شود.','lead'),
+  h('p','آزمون فصل‌های ۴ تا ۹ از قبل و بر اساس کتاب Cold Calling Sucks آماده شده است. برای هر فصل فقط پادکست همان فصل را بارگذاری کن؛ متن پادکست منبع آزمون نیست.','lead'),
   msg,rows
  );
  load();return root;
