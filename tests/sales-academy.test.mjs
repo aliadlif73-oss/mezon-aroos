@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeChapter,parseGrade,PASS_SCORE,extractAcademyGrade,uploadAcademyAudio,requestAcademyGrade,transcribeAcademyAudio,gradeAcademyTranscript} from '../worker/sales-academy.js';
+import {normalizeChapter,parseGrade,PASS_SCORE,extractAcademyGrade,uploadAcademyAudio,requestAcademyGrade,transcribeAcademyAudio,gradeAcademyTranscript,BOOK_CHAPTERS} from '../worker/sales-academy.js';
 const sample={
  chapter_no:1,title:'فصل شناخت مشتری مزون',
  source_title:'منبع آموزشی مورد تأیید مدیر',
@@ -97,18 +97,28 @@ test('academy evaluates short voice answers and does not hard-lock on duration o
 });
 
 
-test('chapters 4 through 9 appear as editable drafts and are never exam-ready without their actual source',()=>{
- const academy=readFileSync(new URL('../worker/sales-academy.js',import.meta.url),'utf8');
+test('chapters 4-9 are prebuilt from the supplied book; admin only uploads the matching podcast',()=>{
  const ui=readFileSync(new URL('../worker/ui.js',import.meta.url),'utf8');
- assert.match(academy,/chapter_no=4;chapter_no<=9;chapter_no\+\+/);
- assert.match(academy,/draft_slot:true/);
- assert.match(academy,/published:0,version:0/);
- assert.match(ui,/c\.draft_slot/);
- assert.match(ui,/draft-questions/);
- assert.match(ui,/source_text:raw/);
- assert.match(ui,/chapter_no:c\.chapter_no/);
- assert.match(ui,/published:false/);
- assert.match(ui,/ابتدا متن فصل و آزمون را ثبت کن/);
- const blank={...sample,chapter_no:4,title:'فصل ۴',source_text:'',questions:[],published:true};
- assert.throws(()=>normalizeChapter(blank),/متن واقعی/);
+ const sales=readFileSync(new URL('../worker/sales.js',import.meta.url),'utf8');
+ for(let n=4;n<=9;n++){
+  const ch=BOOK_CHAPTERS[n];
+  assert.ok(ch, 'chapter '+n+' exists');
+  assert.ok(ch.title.length>=3);
+  assert.ok(ch.source_title.includes('Cold Calling Sucks'));
+  assert.ok(ch.source_text.length>=120);
+  assert.equal(ch.questions.length,3);
+  assert.equal(normalizeChapter({chapter_no:n,...ch,audio_duration:120,published:false}).questions.length,3);
+  for(const q of ch.questions){
+   assert.ok(q.customer.length>=15);
+   assert.ok(q.ideal_answer.length>=30);
+   assert.ok(q.criteria.length>=2);
+  }
+ }
+ assert.match(sales,/adminChapters\(env\.DB\)/);
+ assert.match(ui,/آزمون آماده از متن کتاب/);
+ assert.match(ui,/فقط فایل پادکست این فصل را بارگذاری کن/);
+ assert.doesNotMatch(ui,/sourceText=el\('textarea'/);
+ assert.doesNotMatch(ui,/draft-questions/);
+ assert.doesNotMatch(ui,/ابتدا متن فصل و آزمون را ثبت کن/);
+ assert.match(ui,/\/api\/sales\/admin\/academy\/audio/);
 });
