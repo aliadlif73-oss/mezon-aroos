@@ -40,7 +40,18 @@ export async function setChapterAudio(db,n,file,duration,autoPublish=false){
  return {chapter_no:n,audio_ready:true,published:!!published};
 }
 export async function adminChapters(db){
- return (await all(db,'SELECT * FROM sales_academy_chapters ORDER BY chapter_no')).map(x=>({...x,questions:parse(x.questions_json),questions_json:undefined,audio_file_id:x.audio_file_id?'SET':null}));
+ const saved=(await all(db,'SELECT * FROM sales_academy_chapters ORDER BY chapter_no')).map(x=>({...x,questions:parse(x.questions_json),questions_json:undefined,audio_file_id:x.audio_file_id?'SET':null}));
+ // Always display six editable chapters even before the owner has provided their real source.
+ // Empty slots are only admin placeholders, never published lessons or invented exam content.
+ const byNo=new Map(saved.map(c=>[c.chapter_no,c]));
+ for(let chapter_no=4;chapter_no<=9;chapter_no++){
+  if(!byNo.has(chapter_no))byNo.set(chapter_no,{
+   chapter_no,title:'فصل '+chapter_no+' — منتظر عنوان و متن اصلی',
+   source_title:'',source_text:'',questions:[],audio_file_id:null,
+   audio_duration:0,published:0,version:0,draft_slot:true
+  });
+ }
+ return [...byNo.values()].sort((a,b)=>a.chapter_no-b.chapter_no);
 }
 export async function academyGate(db,rep){
  const cs=await all(db,'SELECT * FROM sales_academy_chapters WHERE published=1 AND audio_file_id IS NOT NULL ORDER BY chapter_no');
