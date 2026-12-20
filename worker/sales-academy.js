@@ -112,7 +112,7 @@ export async function academyCallback(ctx,q){
 export function parseGrade(raw){
  const text=(raw&&typeof raw==='object'?JSON.stringify(raw):String(raw||'')).trim();let j;
  try{j=JSON.parse(text)}catch{const a=text.indexOf('{'),b=text.lastIndexOf('}');must(a>=0&&b>a,'خروجی ارزیاب JSON معتبر ندارد',502);j=JSON.parse(text.slice(a,b+1))}
- must(typeof j.transcript==='string'&&j.transcript.trim().length>=10,'متن قابل ارزیابی در وویس نیست',502);
+ must(typeof j.transcript==='string'&&j.transcript.trim().length>=1,'متن قابل ارزیابی در وویس نیست',502);
  must((typeof j.score==='number'||(typeof j.score==='string'&&j.score.trim()!==''))&&Number.isFinite(Number(j.score))&&Number(j.score)>=0&&Number(j.score)<=100,'امتیاز معتبر نیست',502);
  must(typeof j.feedback==='string'&&j.feedback.trim().length>=5,'بازخورد معتبر نیست',502);
  return {transcript:cut(j.transcript,4000),score:Math.round(Number(j.score)),feedback:cut(j.feedback,1200),missed:cut(j.missed,700),better_answer:cut(j.better_answer,1100)};
@@ -159,7 +159,7 @@ export async function transcribeAcademyAudio(env,bytes,language='fa'){
  const chunks=[];for(let i=0;i<bytes.length;i+=0x8000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+0x8000)));
  const result=await env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio:btoa(chunks.join('')),task:'transcribe',language,vad_filter:true});
  const transcript=String(result?.text||'').trim();
- must(transcript.length>=10,'گفتار قابل تشخیص نیست؛ پاسخ واضح‌تری ضبط کن',422);
+ must(transcript.length>=1,'گفتار قابل تشخیص نیست؛ پاسخ واضح‌تری ضبط کن',422);
  return transcript.slice(0,4000);
 }
 export async function gradeAcademyTranscript(env,transcript,prompt,fetcher=fetch,onResponse=()=>{}){
@@ -219,7 +219,10 @@ export async function academyMessage(ctx,m,text,rep){
  const media=sound(m);if(!media)return false;
  const g=await academyGate(ctx.db,rep);if(!g.required||g.passed)return false;
  const c=g.chapter,p=await progress(ctx.db,rep,c);
- if(!p.audio_confirmed_at){await ctx.say('اول آموزش این فصل را گوش کن و تأیید بزن. /academy');return true}
+ if(!p.audio_confirmed_at){
+  // Submitting a voice is itself an explicit start of the exam; do not make a separate confirmation button mandatory.
+  await run(ctx.db,'UPDATE sales_academy_progress SET audio_confirmed_at=?,updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=?',Date.now(),Date.now(),rep,c.chapter_no,c.version);
+ }
  // Telegram voice duration may be absent for audio files. Judge the content, not an arbitrary minimum length.
  if(Number(media.duration||0)>600){await ctx.say('فایل صوتی خیلی طولانی است؛ لطفاً پاسخت را در یک ویس کوتاه‌تر بفرست.');return true}
  const unique=media.file_unique_id||media.file_id;
