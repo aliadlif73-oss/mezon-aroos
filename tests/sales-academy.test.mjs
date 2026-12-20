@@ -84,3 +84,14 @@ test('academy transcribes Persian OGG with Workers AI and sends only text for gr
  assert.equal(grade.score,80);assert.equal(grade.transcript,transcript);
  await assert.rejects(transcribeAcademyAudio({AI:{run:async()=>({text:''})}},bytes));
 });
+
+test('academy evaluates short voice answers and does not hard-lock on duration or uncertain grades',()=>{
+ const short=parseGrade({transcript:'بله',score:15,feedback:'نیاز به توضیح بیشتر دارد',missed:'نیازسنجی',better_answer:'ابتدا سؤال بپرس'});
+ assert.equal(short.score,15);
+ const source=readFileSync(new URL('../worker/sales-academy.js',import.meta.url),'utf8');
+ assert.doesNotMatch(source,/media\\.duration\\)>=10/);
+ assert.match(source,/superseded by newer answer/);
+ assert.match(source,/created_at=\\?/);
+ assert.match(source,/await question\\(ctx,c,p\\.question_idx\\+1\\)/);
+ assert.match(source,/await question\\(ctx,c,0\\)/);
+});
