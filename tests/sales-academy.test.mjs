@@ -114,7 +114,7 @@ test('chapters 4-9 are prebuilt from the supplied book; admin only uploads the m
    assert.ok(q.criteria.length>=2);
   }
  }
- assert.match(sales,/adminChapters\(env\.DB\)/);
+ assert.match(sales,/adminChapters\(db\)/);
  assert.match(ui,/آزمون آماده از متن کتاب/);
  assert.match(ui,/فقط فایل پادکست این فصل را بارگذاری کن/);
  assert.doesNotMatch(ui,/sourceText=el\('textarea'/);
