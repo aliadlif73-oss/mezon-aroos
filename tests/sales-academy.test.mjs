@@ -151,3 +151,16 @@ test('academy grading uses Workers AI if KIE unavailable',async()=>{
  const result=await gradeAcademyTranscript(env,transcript,'Chapter 2');
  assert.equal(result.score,70);
 });
+
+test('academy voice recovery keeps file reference and retry callback in the same chapter',()=>{
+ const source=readFileSync(new URL('../worker/sales-academy.js',import.meta.url),'utf8');
+ assert.ok(source.includes("rubric_scores=?"));
+ assert.ok(source.includes("JSON.stringify({file_id:media.file_id})"));
+ assert.ok(source.includes("action==='retry'"));
+ assert.ok(source.includes("id=? AND marketer_id=?"));
+ assert.ok(source.includes("question_idx!==p.question_idx"));
+ assert.ok(source.includes("cachedTranscript:previous.transcript||''"));
+ assert.ok(source.includes("ac:retry:"));
+ assert.ok(source.includes("created_at=? AND status IN ('failed','uncertain','submitted','received')"));
+ assert.ok(source.includes("academy next question delivery failed"));
+});
