@@ -145,7 +145,17 @@ export async function academyStart(ctx,rep){
  if(g.passed){await ctx.say('🏆 همه '+g.total+' فصل منتشرشده را با موفقیت گذراندی. /next آزاد است.');return g}
  const c=g.chapter,p=await progress(ctx.db,rep,c);
  await ctx.say('🎓 آکادمی آینه — فصل '+(g.completed+1)+' از '+g.total+'\n'+c.title+'\n📚 منبع: '+c.source_title+'\n🎧 '+Math.ceil(c.audio_duration/60)+' دقیقه صوت\n🎤 '+parse(c.questions_json).length+' سؤال صوتی\n✅ شرط قبولی میانگین ۷۰٪ است. تا قبولی همه فصل‌ها، دریافت شماره بسته است.');
- if(p.audio_confirmed_at)await question(ctx,c,p.question_idx);
+ if(p.audio_confirmed_at){
+  const last=await get(ctx.db,'SELECT id,status,created_at,rubric_scores,score FROM sales_academy_answers WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND question_idx=? ORDER BY created_at DESC LIMIT 1',rep,c.chapter_no,c.version,p.question_idx);
+  if(last&&['received','submitted'].includes(last.status)&&Date.now()-last.created_at<90000){
+   await ctx.say('🎙 پاسخ این سؤال در حال ارزیابی است. نیاز نیست دوباره ویس بفرستی.');return g;
+  }
+  if(last&&['failed','uncertain','received','submitted'].includes(last.status)){
+   const meta=parse(last.rubric_scores);
+   if(meta?.file_id)await ctx.say('♻️ آخرین پاسخ این سؤال کامل ارزیابی نشده است. بدون ضبط و ارسال دوباره می‌توانی همان فایل را ارزیابی کنی.',{reply_markup:{inline_keyboard:[[{text:'🔄 ارزیابی مجدد آخرین ویس',callback_data:'ac:retry:'+last.id}]]}});
+  }
+  await question(ctx,c,p.question_idx);
+ }
  else if(!p.audio_sent_at)await lesson(ctx,rep,c);
  else await ctx.say('آماده تأیید گوش‌دادن هستی؟',{reply_markup:keys(c.chapter_no)});
  return g;
@@ -261,7 +271,7 @@ export async function gradeAcademyTranscript(env,transcript,prompt,fetcher=fetch
  let primaryError;
  if(env.KIE_API_KEY){
   try{
-   const res=await fetcher('https://api.kie.ai/gemini-3.1-pro/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({stream:false,include_thoughts:false,messages}),signal:AbortSignal.timeout(15000)});
+   const res=await fetcher('https://api.kie.ai/gemini-3.1-pro/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+env.KIE_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({stream:false,include_thoughts:false,messages}),signal:AbortSignal.timeout(8000)});
    const raw=await res.text();onResponse();
    let j;try{j=JSON.parse(raw)}catch{must(false,'پاسخ سرویس ارزیابی JSON معتبر نیست',502)}
    must(res.ok,'خطای HTTP '+res.status+': '+providerError(j),502);
