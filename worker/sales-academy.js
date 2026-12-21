@@ -263,14 +263,19 @@ export async function gradeAcademyTranscript(env,transcript,prompt,fetcher=fetch
 async function assess(ctx,rep,c,p,entry,media){
  const {db,env}=ctx;let sent=false,responded=false;
  try{
-  must(env.KIE_API_KEY,'سرویس KIE فعال نیست',503);
-  const f=await call(env,'telegram','getFile',{file_id:media.file_id});
-  must(Number(f.file_size||0)<=8*1024*1024,'فایل بیشتر از ۸ مگابایت است',413);
-  const response=await fetch('https://api.telegram.org/file/bot'+env.TELEGRAM_BOT_TOKEN+'/'+f.file_path,{signal:AbortSignal.timeout(16000)});
-  must(response.ok,'دریافت فایل صوتی ناموفق بود',502);
-  const bytes=new Uint8Array(await response.arrayBuffer());
-  must(bytes.length>=1000&&bytes.length<=8*1024*1024,'حجم فایل نامعتبر است',413);
-  const transcript=await transcribeAcademyAudio(env,bytes);
+  let transcript=entry.cachedTranscript||'';
+  if(!transcript){
+   const f=await call(env,'telegram','getFile',{file_id:media.file_id});
+   must(Number(f.file_size||0)<=8*1024*1024,'فایل بیشتر از ۸ مگابایت است',413);
+   const response=await fetch('https://api.telegram.org/file/bot'+env.TELEGRAM_BOT_TOKEN+'/'+f.file_path,{signal:AbortSignal.timeout(16000)});
+   must(response.ok,'دریافت فایل صوتی ناموفق بود',502);
+   const bytes=new Uint8Array(await response.arrayBuffer());
+   must(bytes.length>=1000&&bytes.length<=8*1024*1024,'حجم فایل نامعتبر است',413);
+   transcript=await transcribeAcademyAudio(env,bytes);
+  }
+  // Keep the speech-to-text result so a provider outage can be retried without
+  // downloading or retranscribing the same voice. Never score based on audio length.
+  await run(db,"UPDATE sales_academy_answers SET transcript=? WHERE id=? AND created_at=? AND status='received'",transcript,entry.id,entry.createdAt);
   const q=parse(c.questions_json)[p.question_idx];
   const prompt=['این آزمون کاملاً منبع‌محور است: فایل PDF فصل (متن منبع زیر) تنها مرجع سؤال، پاسخ صحیح و نمره است؛ پادکست فقط ابزار آموزش بازاریاب است و مرجع آزمون نیست. متن فارسی پاسخ بازاریاب از تبدیل صوت به متن آمده است: مشابهت معنایی مفاهیم و اجرای روش‌های PDF را بسنج، نه شباهت لفظی یا تقلید کلمات انگلیسی.',
    'امتیاز به لهجه، جنسیت، سن، روانی صدا یا تطابق لفظی با پادکست نده. اصطلاحات کتاب می‌توانند با بیان طبیعی فارسی بازگویی شوند. پاسخ‌های منطقی جایگزین را در صورت انطباق با اصول PDF بپذیر. ادعاهای خلاف منبع، ساختن مشتری قبلی یا آمار ناموجود را امتیاز مثبت نده.',
@@ -329,8 +334,9 @@ export async function academyMessage(ctx,m,text,rep){
  let entry;
  if(previous){
   // The same Telegram file is safe to retry after an interrupted or failed attempt.
-  await run(ctx.db,"UPDATE sales_academy_answers SET status='received',chapter_no=?,chapter_version=?,question_idx=?,score=NULL,transcript=NULL,feedback=NULL,error_code=NULL,created_at=?,finished_at=NULL WHERE id=? AND marketer_id=?",c.chapter_no,c.version,p.question_idx,now,previous.id,rep);
-  entry={id:previous.id,createdAt:now};
+  const usableTranscript=previous.chapter_no===c.chapter_no&&previous.chapter_version===c.version&&previous.question_idx===p.question_idx?String(previous.transcript||''):'';
+  await run(ctx.db,"UPDATE sales_academy_answers SET status='received',chapter_no=?,chapter_version=?,question_idx=?,score=NULL,transcript=?,feedback=NULL,error_code=NULL,created_at=?,finished_at=NULL WHERE id=? AND marketer_id=?",c.chapter_no,c.version,p.question_idx,usableTranscript||null,now,previous.id,rep);
+  entry={id:previous.id,createdAt:now,cachedTranscript:usableTranscript};
  }else{
   entry={id:uid(),createdAt:now};
   await run(ctx.db,"INSERT INTO sales_academy_answers(id,marketer_id,chapter_no,chapter_version,question_idx,telegram_file_unique_id,status,created_at) VALUES(?,?,?,?,?,?,'received',?)",entry.id,rep,c.chapter_no,c.version,p.question_idx,unique,now);
