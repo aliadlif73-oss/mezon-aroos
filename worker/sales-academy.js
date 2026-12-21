@@ -261,7 +261,14 @@ export async function transcribeAcademyAudio(env,bytes,language='fa'){
  must(env.AI?.run,'سرویس تبدیل صوت Cloudflare فعال نیست',503);
  must(bytes.length>=1000&&bytes.length<=8*1024*1024,'حجم فایل صوتی نامعتبر است',413);
  const chunks=[];for(let i=0;i<bytes.length;i+=0x8000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+0x8000)));
- const result=await env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio:btoa(chunks.join('')),task:'transcribe',language,vad_filter:true});
+ let result,lastError;
+ for(let attempt=0;attempt<2;attempt++){
+  try{
+   result=await env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio:btoa(chunks.join('')),task:'transcribe',language,vad_filter:true});
+   lastError=null;break;
+  }catch(e){lastError=e;console.warn('academy transcription transient failure',attempt+1,cut(e?.message,100))}
+ }
+ if(lastError)throw lastError;
  const transcript=String(result?.text||result?.result?.text||'').trim();
  must(transcript.length>=1,'گفتار قابل تشخیص نیست؛ پاسخ واضح‌تری ضبط کن',422);
  return transcript.slice(0,4000);
@@ -361,6 +368,13 @@ export async function academyMessage(ctx,m,text,rep){
  must(unique,'شناسه فایل صوتی موجود نیست',400);
  const now=Date.now();
  const previous=await get(ctx.db,'SELECT * FROM sales_academy_answers WHERE marketer_id=? AND telegram_file_unique_id=?',rep,unique);
+ // Never cancel a live evaluation because another upload arrived a moment later.
+ // A stalled evaluation becomes retryable via /academy after 90 seconds.
+ const inFlight=await get(ctx.db,"SELECT id,created_at FROM sales_academy_answers WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND question_idx=? AND status IN ('received','submitted') ORDER BY created_at DESC LIMIT 1",rep,c.chapter_no,c.version,p.question_idx);
+ if(inFlight&&Date.now()-inFlight.created_at<90000){
+  await ctx.say('🎙 پاسخ قبلی هنوز در حال ارزیابی است. نیاز به ضبط یا ارسال مجدد نیست؛ نتیجه همان پاسخ اعلام می‌شود.').catch(()=>{});
+  return true;
+ }
  if(previous?.status==='success'){
   await ctx.say('✅ این ویس قبلاً ارزیابی شده؛ امتیاز: '+previous.score+'/۱۰۰.\n'+cut(previous.feedback,450));
   await academyStart(ctx,rep);
