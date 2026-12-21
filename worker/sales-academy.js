@@ -292,8 +292,18 @@ export async function gradeAcademyTranscript(env,transcript,prompt,fetcher=fetch
    const result=await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
     messages,max_tokens:850,temperature:0,stream:false
    });
+   // Workers AI may return {response:{score,feedback,...}} without transcript;
+   // transcription is already available and must not be demanded from the grader.
    const content=result?.response??result?.choices?.[0]?.message?.content;
-   const grade=parseGrade(content);
+   let parsed=content;
+   if(typeof parsed==='string'){
+    try{parsed=JSON.parse(parsed)}catch{
+     const start=parsed.indexOf('{'),end=parsed.lastIndexOf('}');
+     if(start>=0&&end>start)parsed=JSON.parse(parsed.slice(start,end+1));
+    }
+   }
+   const grade=parseGrade(typeof parsed==='object'&&parsed!==null
+    ?{...parsed,transcript}:parsed);
    return {...grade,transcript};
   }catch(e){console.error('Academy grade fallback failed:',cut(e?.message,160));throw new Error('سرویس‌های ارزیابی موقتاً پاسخ نمی‌دهند: '+cut(e?.message,100))}
  }
