@@ -158,6 +158,28 @@ export async function academyCallback(ctx,q){
  if(!rep)return true;
  ctx.chat=chat;ctx.say=(text,extra={})=>call(ctx.env,'telegram','sendMessage',{chat_id:chat,text,...extra});
  const [_,action,id]=q.data.split(':');
+ if(action==='retry'){
+  const previous=/^[a-f0-9-]{36}$/i.test(id||'')?await get(ctx.db,'SELECT * FROM sales_academy_answers WHERE id=? AND marketer_id=?',id,rep.marketer_id):null;
+  const g=await academyGate(ctx.db,rep.marketer_id);
+  if(!previous||!g.required||g.passed||previous.chapter_no!==g.chapter.chapter_no||previous.chapter_version!==g.chapter.version){
+   await ctx.say('این پاسخ به آزمون فعلی مربوط نیست. /academy');return true;
+  }
+  const p=await progress(ctx.db,rep.marketer_id,g.chapter);
+  if(previous.question_idx!==p.question_idx){await ctx.say('این سؤال قبلاً تمام شده است. /academy');return true}
+  if(previous.status==='success'){await ctx.say('✅ این پاسخ با نمره '+previous.score+' ثبت شده است.');await academyStart(ctx,rep.marketer_id);return true}
+  if(previous.status==='submitted'||previous.status==='received'){
+   if(Date.now()-previous.created_at<90000){await ctx.say('🎙 پردازش همین ویس هنوز در جریان است. نیاز به ارسال دوباره نیست.');return true}
+  }
+  const metadata=parse(previous.rubric_scores);
+  if(!metadata?.file_id){await ctx.say('برای این پاسخ فایل ذخیره نشده؛ ویس قبلی را یک بار دیگر فوروارد کن.');return true}
+  const started=Date.now();
+  const claimed=await run(ctx.db,"UPDATE sales_academy_answers SET status='received',error_code=NULL,finished_at=NULL,created_at=? WHERE id=? AND marketer_id=? AND created_at=? AND status IN ('failed','uncertain','submitted','received')",started,previous.id,rep.marketer_id,previous.created_at);
+  if(!claimed.meta?.changes){await ctx.say('وضعیت پاسخ تغییر کرده است. /academy');return true}
+  await ctx.say('🔄 همان ویس قبلی دوباره در حال ارزیابی است؛ نیاز به ضبط جدید نیست.').catch(()=>{});
+  const job=assess(ctx,rep.marketer_id,g.chapter,p,{id:previous.id,createdAt:started,cachedTranscript:previous.transcript||''},{file_id:metadata.file_id});
+  if(ctx.hasExec)ctx.wait(job);else await job;
+  return true;
+ }
  if(action==='open'){await academyStart(ctx,rep.marketer_id);return true}
  if(action==='preview'){
   const n=Number(id);if(!Number.isInteger(n)||n<1||n>30)return true;
