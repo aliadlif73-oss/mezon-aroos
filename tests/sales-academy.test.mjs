@@ -164,3 +164,18 @@ test('academy voice recovery keeps file reference and retry callback in the same
  assert.ok(source.includes("created_at=? AND status IN ('failed','uncertain','submitted','received')"));
  assert.ok(source.includes("academy next question delivery failed"));
 });
+
+test('Workers AI fallback accepts score-only structured JSON without repeating speech transcript',async()=>{
+ const transcript='من با سؤال درباره مشکل انتخاب لباس شروع می‌کنم و بعد دمو پیشنهاد می‌دهم.';
+ const env={KIE_API_KEY:'test',AI:{run:async()=>({response:{score:83,feedback:'پاسخ مرتبط با مسئله مشتری است',missed:'دلیل دقیق',better_answer:'نیاز را بپرس'}})}};
+ const out=await gradeAcademyTranscript(env,transcript,'Rubric',async()=>Response.json({code:500,msg:'internal error'},{status:500}));
+ assert.equal(out.score,83);
+ assert.equal(out.transcript,transcript);
+});
+test('Workers AI fallback accepts score-only JSON serialized as a string',async()=>{
+ const transcript='پیش از پیشنهاد جلسه، نیاز مزون را جویا می‌شوم.';
+ const env={KIE_API_KEY:'test',AI:{run:async()=>({response:JSON.stringify({score:75,feedback:'پاسخ به کتاب نزدیک است'})})}};
+ const out=await gradeAcademyTranscript(env,transcript,'Rubric',async()=>{throw Error('timeout')});
+ assert.equal(out.score,75);
+ assert.equal(out.transcript,transcript);
+});
