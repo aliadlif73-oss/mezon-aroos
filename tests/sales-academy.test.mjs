@@ -122,3 +122,32 @@ test('chapters 4-9 are prebuilt from the supplied book; admin only uploads the m
  assert.doesNotMatch(ui,/ابتدا متن فصل و آزمون را ثبت کن/);
  assert.match(ui,/\/api\/sales\/admin\/academy\/audio/);
 });
+
+test('academy grading falls back to Workers AI when KIE returns HTTP 500',async()=>{
+ const transcript='سلام، اول درباره مشکل پرو لباس سؤال می‌پرسم و بعد دمو پیشنهاد می‌کنم.';
+ const grade={transcript,score:84,feedback:'پاسخ مرتبط با فصل بود',missed:'',better_answer:'سؤال بپرس و سپس دمو پیشنهاد کن'};
+ let fallback=0;
+ const env={KIE_API_KEY:'test-only',AI:{run:async(model,input)=>{
+  fallback++;
+  assert.equal(model,'@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+  assert.equal(input.messages[1].content,JSON.stringify({transcript}));
+  return {response:JSON.stringify(grade)};
+ }}};
+ const result=await gradeAcademyTranscript(env,transcript,'Only grade by supplied book',async()=>Response.json({code:500,msg:'internal error, please try again later'},{status:500}));
+ assert.equal(result.score,84);assert.equal(result.transcript,transcript);assert.equal(fallback,1);
+});
+
+test('academy grading falls back on timeout without forcing another voice',async()=>{
+ const transcript='برای شناخت نیاز ابتدا سؤال می‌پرسم.';
+ const grade={transcript,score:72,feedback:'به موضوع کتاب مرتبط است',missed:'',better_answer:'پرسش دقیق‌تری مطرح کن'};
+ const env={KIE_API_KEY:'test-only',AI:{run:async()=>({response:JSON.stringify(grade)})}};
+ const out=await gradeAcademyTranscript(env,transcript,'Chapter 2 source',async()=>{throw new Error('The operation was aborted due to timeout')});
+ assert.equal(out.score,72);
+});
+
+test('academy grading uses Workers AI if KIE unavailable',async()=>{
+ const transcript='بر اساس نیاز مشتری راهکار را معرفی می‌کنم.';
+ const env={AI:{run:async()=>({response:JSON.stringify({transcript,score:70,feedback:'پاسخ قابل قبول است'})})}};
+ const result=await gradeAcademyTranscript(env,transcript,'Chapter 2');
+ assert.equal(result.score,70);
+});
