@@ -230,7 +230,7 @@ export async function transcribeAcademyAudio(env,bytes,language='fa'){
  must(bytes.length>=1000&&bytes.length<=8*1024*1024,'حجم فایل صوتی نامعتبر است',413);
  const chunks=[];for(let i=0;i<bytes.length;i+=0x8000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+0x8000)));
  const result=await env.AI.run('@cf/openai/whisper-large-v3-turbo',{audio:btoa(chunks.join('')),task:'transcribe',language,vad_filter:true});
- const transcript=String(result?.text||'').trim();
+ const transcript=String(result?.text||result?.result?.text||'').trim();
  must(transcript.length>=1,'گفتار قابل تشخیص نیست؛ پاسخ واضح‌تری ضبط کن',422);
  return transcript.slice(0,4000);
 }
@@ -294,8 +294,9 @@ async function assess(ctx,rep,c,p,entry,media){
   const total=parse(c.questions_json).length,done=scores.length>=total,avg=done?Math.round(scores.reduce((a,b)=>a+b,0)/total):null,passed=done&&avg>=PASS_SCORE;
   const updated=await run(db,'UPDATE sales_academy_progress SET question_idx=?,scores_json=?,passed_at=?,updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=? AND question_idx=?',p.question_idx+1,JSON.stringify(scores),passed?Date.now():null,Date.now(),rep,c.chapter_no,c.version,p.question_idx);
   if(!updated.meta?.changes)return;
-  await ctx.say('📊 امتیاز سؤال '+(p.question_idx+1)+': '+grade.score+'/۱۰۰\n🎤 متن پاسخ: '+grade.transcript.slice(0,600)+'\n📝 ارزیابی: '+grade.feedback+'\n⚠️ نکات جاافتاده: '+grade.missed+'\n💡 پاسخ بهتر: '+grade.better_answer);
-  if(!done){await question(ctx,c,p.question_idx+1);return}
+  // A transient Telegram sendMessage error must never roll back a successfully saved score.
+  await ctx.say('📊 امتیاز سؤال '+(p.question_idx+1)+': '+grade.score+'/۱۰۰\n🎤 متن پاسخ: '+grade.transcript.slice(0,600)+'\n📝 ارزیابی: '+grade.feedback+'\n⚠️ نکات جاافتاده: '+grade.missed+'\n💡 پاسخ بهتر: '+grade.better_answer).catch(e=>console.error('academy result delivery failed',cut(e?.message,120)));
+  if(!done){await question(ctx,c,p.question_idx+1).catch(e=>console.error('academy next question delivery failed',cut(e?.message,120)));return}
   if(passed){await ctx.say('🏆 میانگین فصل '+avg+'٪؛ قبول شدی و فصل بعد آزاد شد!');await academyStart(ctx,rep)}
   else{
    await run(db,"UPDATE sales_academy_progress SET question_idx=0,scores_json='[]',updated_at=? WHERE marketer_id=? AND chapter_no=? AND chapter_version=?",Date.now(),rep,c.chapter_no,c.version);
@@ -305,7 +306,12 @@ async function assess(ctx,rep,c,p,entry,media){
  }catch(e){
   // Never leave an unknown state locking the chapter. Retries are user-initiated.
   const failed=await run(db,"UPDATE sales_academy_answers SET status='failed',error_code=?,finished_at=? WHERE id=? AND status IN ('received','submitted') AND created_at=?",cut(e.message,140),Date.now(),entry.id,entry.createdAt).catch(()=>null);
-  if(failed?.meta?.changes)await ctx.say('⚠️ ارزیابی این پاسخ انجام نشد؛ بدون شروع دوباره آزمون، همین ویس یا ویس دیگری برای همین سؤال بفرست.\nشناسه پیگیری: '+entry.id.slice(0,8)).catch(()=>{});
+  if(failed?.meta?.changes){
+   const row=await get(db,'SELECT rubric_scores FROM sales_academy_answers WHERE id=?',entry.id).catch(()=>null);
+   const m=parse(row?.rubric_scores);
+   const canRetry=!!m?.file_id;
+   await ctx.say('⚠️ ارتباط با سرویس ارزیابی قطع شد؛ پاسخ تو مردود نشده و همان سؤال حفظ شده است.\n'+(canRetry?'برای تلاش مجدد روی دکمه بزن؛ نیاز به ضبط یا ارسال دوباره نیست.':'ویس قبلی را دوباره ارسال کن؛ نیاز به ضبط تازه نیست.')+'\nشناسه پیگیری: '+entry.id.slice(0,8),canRetry?{reply_markup:{inline_keyboard:[[{text:'🔄 ارزیابی دوباره همین ویس',callback_data:'ac:retry:'+entry.id}]]}}:{}).catch(()=>{});
+  }
  }
 }
 export async function academyMessage(ctx,m,text,rep){
@@ -341,7 +347,9 @@ export async function academyMessage(ctx,m,text,rep){
   entry={id:uid(),createdAt:now};
   await run(ctx.db,"INSERT INTO sales_academy_answers(id,marketer_id,chapter_no,chapter_version,question_idx,telegram_file_unique_id,status,created_at) VALUES(?,?,?,?,?,?,'received',?)",entry.id,rep,c.chapter_no,c.version,p.question_idx,unique,now);
  }
- await ctx.say('🎙 وویس ثبت شد. در حال تبدیل صوت به متن و امتیازدهی بر اساس محتوای فصل هستم.');
+ // Retain the Telegram file_id (not only file_unique_id) for one-tap retries.
+ await run(ctx.db,'UPDATE sales_academy_answers SET rubric_scores=? WHERE id=? AND created_at=?',JSON.stringify({file_id:media.file_id}),entry.id,entry.createdAt);
+ await ctx.say('🎙 وویس ثبت شد. در حال تبدیل صوت به متن و امتیازدهی بر اساس محتوای فصل هستم.').catch(()=>{});
  const work=assess(ctx,rep,c,p,entry,media);if(ctx.hasExec)ctx.wait(work);else await work;
  return true;
 }
