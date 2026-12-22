@@ -59,6 +59,31 @@ async function ensureWebhook(env,origin){try{
 export default {
  async fetch(request,env,ctx){try{const u=new URL(request.url);
   if(u.pathname==='/api/health'){try{await env.DB.prepare('SELECT 1').first();return Response.json({ok:true})}catch(e){console.error('health',e&&e.message);return Response.json({ok:false},{status:503})}}
+  // Temporary, revocable one-file export links for owner-requested Academy audio recovery.
+  // Token must have been pre-authorized in D1 and expires automatically.
+  {
+   const match=/^\/api\/internal\/academy-voice-export\/([a-f0-9]{64})$/.exec(u.pathname);
+   if(match){
+    must(request.method==='GET','متد مجاز نیست',405);
+    const link=await env.DB.prepare("SELECT a.chapter_no,a.question_idx,a.rubric_scores FROM academy_voice_export_tokens t JOIN sales_academy_answers a ON a.id=t.answer_id WHERE t.token=? AND t.expires_at>?").bind(match[1],Date.now()).first();
+    must(link,'لینک صوت منقضی یا نامعتبر است',404);
+    let meta={};try{meta=JSON.parse(link.rubric_scores||'{}')}catch{}
+    const fileId=meta.file_id;must(typeof fileId==='string'&&fileId.length>10,'فایل صوتی برای بازیابی ثبت نشده',404);
+    must(env.TELEGRAM_BOT_TOKEN,'اتصال تلگرام فعال نیست',503);
+    const telegram=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/getFile?file_id='+encodeURIComponent(fileId),{signal:AbortSignal.timeout(15000)});
+    must(telegram.ok,'تلگرام فایل را ارائه نکرد',502);
+    const info=await telegram.json();
+    must(info.ok&&info.result?.file_path,'شناسه فایل در تلگرام معتبر نیست',502);
+    must(Number(info.result.file_size||0)<=8*1024*1024,'فایل بزرگ‌تر از حد بازیابی است',413);
+    const p=String(info.result.file_path);
+    must(/^[A-Za-z0-9_./-]+$/.test(p)&&!p.includes('..'),'مسیر فایل معتبر نیست',502);
+    const audio=await fetch('https://api.telegram.org/file/bot'+env.TELEGRAM_BOT_TOKEN+'/'+p,{signal:AbortSignal.timeout(25000)});
+    must(audio.ok,'دریافت ویس از تلگرام ناموفق بود',502);
+    const ext=/\.([A-Za-z0-9]{2,5})$/.exec(p)?.[1]?.toLowerCase()||'ogg';
+    const safeExt=['ogg','oga','opus','mp3','m4a','wav'].includes(ext)?ext:'ogg';
+    return new Response(audio.body,{headers:{'Content-Type':audio.headers.get('Content-Type')||'application/octet-stream','Content-Disposition':'attachment; filename="academy-chapter-'+link.chapter_no+'-question-'+(link.question_idx+1)+'.'+safeExt+'"','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
+   }
+  }
   if(u.pathname==='/api/internal/webhook'){must(request.method==='POST','متد مجاز نیست',405);must(env.JOB_TOKEN&&request.headers.get('Authorization')==='Bearer '+env.JOB_TOKEN,'دسترسی مجاز نیست',403);return Response.json(await setWebhook(env,env.APP_ORIGIN||u.origin));}
   if(u.pathname==='/api/internal/academy-check'){
    must(request.method==='POST','متد مجاز نیست',405);
