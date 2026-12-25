@@ -5,7 +5,7 @@ import {owner} from './server.js';
 import {putImage,maxUpload} from './storage.js';
 import {creditsOf} from './credits.js';
 import {newLinkCode,call} from './telegram.js';
-import {salonPayments,submitPayment,saveRemoteSetup,remoteSetup} from './sales-checkout.js';
+import {salonPayments,submitPayment,resendPayment,saveRemoteSetup,remoteSetup} from './sales-checkout.js';
 import {normalizeDressSizes} from './dress-sizes.js';
 import {normalizeDressPhoto} from './dress-background.js';
 import {makeSalesVoiceLink,voiceLinkState,adminCalls,repCalls} from './sales-call-ai.js';
@@ -366,6 +366,11 @@ export async function salesApi(req,env){
   must(plan,'پلن فروش نامعتبر است',400);
   const receipt=await submitPayment(db,env,rep,salon,plan,b,call);
   return J(receipt);
+ }
+ if(p==='/api/sales/salons/payment/remind'&&post){
+  await limited(db,'sale-payment-remind:'+rep.id,12,'تعداد یادآوری‌های پرداخت امروز به سقف رسیده است');
+  const b=await body(),salon=await ownSalon(db,rep,String(b.slug||''));
+  return J(await resendPayment(db,env,rep,salon,call));
  }
  if(p==='/api/sales/salons/setup'&&post){
   const b=await body(),salon=await ownSalon(db,rep,String(b.slug||''));
