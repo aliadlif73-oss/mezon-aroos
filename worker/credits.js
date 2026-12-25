@@ -2,6 +2,7 @@
 // No online payment: the manager asks for a recharge, the project owner confirms it from the admin panel.
 import {must,Problem,uid,text,limited} from './domain.js';
 import {notifyOwner,notifySalon,setting,setSetting} from './alerts.js';
+import {usageAllowed,trialState} from './subscriptions.js';
 import {approveSalon} from './manager.js';
 import {notifyActivation,panelUrl} from './activate.js';
 import {csvResponse} from './csv.js';
@@ -56,7 +57,11 @@ export async function ledger(db,salonId,amount,method,ref='',by=''){
 // unapproved, or a salon with no credit left, cannot generate; the bride sees a neutral message and is told to send
 // her request to the salon instead. Returns {weight} (the credits this request costs).
 export async function creditGate(db,env,salon,kind='single',visitor=''){
+ const cfg=parse(salon.settings),trial=trialState(cfg);
+ must(usageAllowed(cfg),'مهلت استفاده آزمایشی به پایان رسیده؛ فعال‌سازی اشتراک نیازمند تأیید مدیر آینه است',403);
  const W=await weightsOf(db),w=W[kind]??1;
+ // A 20-photo trial is a single-image preview, not unlimited multi-view or video generation.
+ if(trial.active)must(kind==='single','در دوره رایگان فقط پرو تک‌تصویری فعال است',403);
  if(!salon.approved){
   must(parse(salon.settings).trial,NO_IMAGE_MSG,403);
   return {sandbox:true,weight:w};
