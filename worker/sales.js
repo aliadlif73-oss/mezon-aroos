@@ -371,6 +371,7 @@ export async function salesApi(req,env){
   const profile=updatedProfile(parse(salon.profile),b.profile);
   const stage=b.stage===undefined?salon.stage:String(b.stage);
   must(allowedStages.includes(stage),'وضعیت فروش معتبر نیست');
+  must(stage!=='won'||subscriptionState(parse(salon.settings)).active,'فروش قطعی فقط پس از تأیید پرداخت و فعال‌شدن اشتراک قابل ثبت است',409);
   const contact=b.contact_name===undefined?salon.contact_name:clean(b.contact_name,90);
   const contactPhone=b.contact_phone===undefined?salon.contact_phone:normalizePhone(b.contact_phone);
   const note=b.note===undefined?salon.note:clean(b.note,2000);
