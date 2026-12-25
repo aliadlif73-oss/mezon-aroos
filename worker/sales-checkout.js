@@ -22,7 +22,9 @@ export async function submitPayment(db,env,rep,salon,plan,payload,telegramCall){
  must(!pending,'برای این مزون یک درخواست پرداخت در انتظار تأیید مدیر وجود دارد',409);
  const id=uid(),now=Date.now(),months=PLAN_MONTHS[plan.id];
  must(months,'پلن نامعتبر است',400);
- await run(db,"INSERT INTO sales_payment_requests(id,salon_id,marketer_id,plan_id,plan_name,months,expected_amount,reported_amount,payment_ref,note,status,requested_at) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?)",id,salon.id,rep.id,plan.id,plan.name,months,plan.price,amount,ref,note,now);
+ const imageCredits=Number(plan.gift);
+ must(plan.gift!==null&&Number.isSafeInteger(imageCredits)&&imageCredits>0,'اعتبار تصویر این پلن در تعرفه مدیر مشخص نیست؛ پیش از دریافت وجه اصلاح شود',409);
+ await run(db,"INSERT INTO sales_payment_requests(id,salon_id,marketer_id,plan_id,plan_name,months,expected_amount,reported_amount,payment_ref,note,status,requested_at,image_credits) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?)",id,salon.id,rep.id,plan.id,plan.name,months,plan.price,amount,ref,note,now,imageCredits);
  const owners=await all(db,"SELECT chat_id FROM owner_chats WHERE platform='telegram'");
  let notified=false;
  for(const o of owners){
@@ -60,7 +62,8 @@ export async function ownerPaymentCallback(ctx,query,send){
   const fresh=await get(db,'SELECT * FROM salons WHERE id=?',p.salon_id);
   const old=parse(fresh.settings);
   must(!subscriptionState(old).active,'اشتراک پولی از قبل فعال است',409);
-  const gift=p.plan_id==='one'?20:p.plan_id==='three'?100:200; // default credits; may be managed later in billing
+  const gift=Number(p.image_credits);
+  must(Number.isSafeInteger(gift)&&gift>0,'اعتبار رسمی این قرارداد معتبر نیست',409);
   const credits=await creditsOf(db,fresh);
   const now=Date.now(),subscription={id:uid(),status:'active',plan_id:p.plan_id,starts_at:now,expires_at:addPlanMonths(now,p.months),images_granted:gift,price_paid:p.reported_amount,plan_name:p.plan_name,payment_id:id};
   const next=JSON.stringify({...old,sales_trial:null,subscription,generation_enabled:true});
