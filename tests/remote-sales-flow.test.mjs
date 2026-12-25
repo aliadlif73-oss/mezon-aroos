@@ -58,6 +58,8 @@ test('marketer submits a bank claim but only authorized owner Telegram approval 
  const submit=await request(e,'/api/sales/salons/payment',{slug:'paid-test',plan_id:'one',amount:plan.price,reference:'BANK-123456'},cookie);
  assert.equal(submit.status,200,JSON.stringify(submit));
  assert.equal(submit.data.owner_notified,false,'no owner bot chat in fixture');
+ const beforeHandover=await request(e,'/api/sales/salons/setup',{slug:'paid-test',device_ready:true,manager_trained:true,test_passed:true,handed_over:true},cookie);
+ assert.equal(beforeHandover.status,409,'commercial handover requires owner-approved payment');
  const raw=e.DB.sql.prepare("SELECT settings,credit_limit FROM salons WHERE slug='paid-test'").get();
  assert.equal(raw.credit_limit,0);
  assert.equal(JSON.parse(raw.settings).subscription,undefined);
@@ -73,6 +75,9 @@ test('marketer submits a bank claim but only authorized owner Telegram approval 
  assert.equal(cfg.subscription.status,'active');
  assert.equal(cfg.subscription.plan_id,'one');
  assert.equal(after.credit_limit,20);
+ const done=await request(e,'/api/sales/salons/setup',{slug:'paid-test',device_ready:true,manager_trained:true,test_passed:true,handed_over:true,device_type:'لپ‌تاپ یا کامپیوتر'},cookie);
+ assert.equal(done.status,200,JSON.stringify(done));
+ assert.equal(e.DB.sql.prepare("SELECT bot_link_approved,stage FROM marketer_salons WHERE salon_id=(SELECT id FROM salons WHERE slug='paid-test')").get().bot_link_approved,1);
  assert.equal(e.DB.sql.prepare('SELECT status FROM sales_payment_requests WHERE id=?').get(submit.data.id).status,'approved');
  await ownerPaymentCallback({p:'telegram',env:e,db:e.DB},cb,send);
  assert.equal(e.DB.sql.prepare("SELECT COUNT(*) n FROM credit_ledger WHERE method='subscription'").get().n,1,'duplicate Telegram click cannot grant credits again');
