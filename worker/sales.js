@@ -236,6 +236,7 @@ export async function salesApi(req,env){
    db.prepare('INSERT INTO credit_ledger(id,salon_id,amount,method,ref,by_who,limit_after,created_at) SELECT ?,?,?,?,?,?,?,? FROM salons WHERE id=? AND settings=?').bind(uid(),salon.id,newLimit-before,'subscription',subscription.id,'platform-admin',newLimit,now,salon.id,nextSettings)
   ]);
   must(tx[0]?.meta?.changes===1&&tx[1]?.meta?.changes===1,'اشتراک همزمان تغییر کرده است؛ صفحه را تازه کنید و اعتبار را بررسی کنید',409);
+  await exec(db,'UPDATE marketer_salons SET bot_link_approved=1,updated_at=? WHERE salon_id=?',Date.now(),salon.id);
   return J({ok:true,slug,subscription,credit_limit:newLimit});
  }
  if(p==='/api/sales/admin/status'&&post){
