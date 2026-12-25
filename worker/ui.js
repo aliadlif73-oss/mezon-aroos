@@ -717,12 +717,6 @@ function marketersCard(){
      });
     })}),
 
-    el('button',{class:'btn btn--soft btn--sm',type:'button',text:'اعتبار اولیه: '+fa(u.initial_credits||10)+' عکس',onclick:act(function(){
-     var v=prompt('تعداد اعتبار اولیه هر مزون جدید برای '+u.name+' (۱ تا ۵۰۰)',String(u.initial_credits||10));
-     if(v===null)return;
-     var n=Number(v);if(!Number.isInteger(n)||n<1||n>500)throw Error('عددی بین ۱ تا ۵۰۰ بنویسید');
-     return api('/api/sales/admin/credits',{id:u.id,initial_credits:n}).then(function(){toast('اعتبار اولیه مزون‌های جدید تنظیم شد');return load()});
-    })}),
     el('button',{class:'btn btn--ghost btn--sm',type:'button',text:on?'غیرفعال کردن':'فعال کردن',onclick:act(function(){if(!confirm((on?'دسترسی «':'فعال‌سازی «')+u.name+'» تأیید شود؟'))return;return api('/api/sales/admin/status',{id:u.id,active:!on}).then(load)})}),
     el('button',{class:'btn btn--soft btn--sm',type:'button',text:'رمز جدید',onclick:act(function(){if(!confirm('رمز قبلی '+u.name+' باطل شود؟'))return;return api('/api/sales/admin/reset',{id:u.id}).then(function(r){
      secret.style.display='block';secret.replaceChildren(h('b','رمز جدید «'+u.name+'»؛ فقط یک بار نمایش داده می‌شود'),el('pre',{style:'white-space:pre-wrap',text:'نام کاربری: '+u.username+'\nرمز: '+r.password}),el('button',{class:'btn btn--soft btn--sm',type:'button',text:'کپی رمز',onclick:function(){navigator.clipboard&&navigator.clipboard.writeText(r.password).then(function(){toast('کپی شد')})}}));return load();
@@ -752,7 +746,27 @@ function marketerBotApprovalsCard(){
    ]);
   }));if(!d.salons.length)rows.append(h('p','هنوز مزون بازاریابی ثبت نشده است.','muted'));
  })}
- section.append(h('h2','تأیید لینک ربات مزون‌ها'),h('p','صفحه مزون و اعتبارش در لحظه ساخته می‌شود؛ ولی لینک اتصال مدیر مزون تنها بعد از تأیید این بخش در اختیار بازاریاب قرار می‌گیرد.','lead'),refresh,rows);
+ section.append(h('h2','تأیید لینک ربات مزون‌ها'),h('p','صفحه مزون ابتدا بدون اعتبار ساخته می‌شود؛ بازاریاب بعد از تکمیل اطلاعات و لباس، فقط یک بار آزمایش ۳روزه با ۲۰ تصویر را فعال می‌کند. پس از شروع آزمایش، مجوز لینک ربات صادر می‌شود؛ فعال‌سازی پولی فقط با تأیید واریز توسط مدیر است.','lead'),refresh,rows);
+ load().catch(function(e){rows.append(h('p',e.message,'notice notice--warn'))});
+ return section;
+}
+function marketerPaymentsCard(){
+ var section=el('section',{class:'card stack'}),rows=el('div',{class:'stack'});
+ function load(){return api('/api/sales/admin/payments').then(function(d){
+  rows.replaceChildren.apply(rows,(d.payments||[]).map(function(x){
+   var status={pending:'در انتظار بررسی بانکی',processing:'در حال فعال‌سازی',approved:'تأیید و فعال‌شده',rejected:'رد واریز',error:'خطای فعال‌سازی؛ بررسی دستی لازم'};
+   return el('div',{class:'salon'},[
+    el('div',{class:'grow'},[
+     h('strong',x.salon+' — '+x.plan_name),
+     h('small','بازاریاب: '+x.marketer+' | واریز اعلام‌شده: '+fa(x.reported_amount)+' تومان | شماره پیگیری: '+x.payment_ref),
+     h('small','ثبت: '+new Date(x.requested_at).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'}))
+    ]),
+    badge(status[x.status]||x.status,x.status==='approved'?'ok':x.status==='error'?'danger':'warn')
+   ])
+  }));
+  if(!(d.payments||[]).length)rows.append(h('p','هنوز درخواستی از بازاریاب ثبت نشده است.','muted'));
+ })}
+ section.append(h('h2','واریزی‌های بازاریاب‌ها'),h('p','بازاریاب فقط درخواست واریز را ثبت می‌کند. تأیید وجه از طریق دکمه اختصاصی در ربات تلگرام مدیر، پس از بررسی گردش حساب انجام می‌شود. هیچ مبلغی به حساب بازاریاب واریز نمی‌شود.','lead'),el('button',{class:'btn btn--ghost btn--sm',type:'button',text:'به‌روزرسانی درخواست‌ها',onclick:act(load)}),rows);
  load().catch(function(e){rows.append(h('p',e.message,'notice notice--warn'))});
  return section;
 }
@@ -767,7 +781,7 @@ function marketerPricingCard(){
    el('div',{class:'grid grid--2'},[
     field('pbase'+i,'قیمت اصلی به تومان',String(p.base),'number'),
     field('ppromo'+i,'قیمت کمپین (خالی = بدون تخفیف)',p.promo===null?'':String(p.promo),'number'),
-    field('pgift'+i,'عکس هدیه (خالی = نامشخص)',p.gift===null?'':String(p.gift),'number'),
+    field('pgift'+i,'اعتبار تصویر پلن (برای فروش باید عدد مثبت باشد)',p.gift===null?'':String(p.gift),'number'),
     field('pname'+i,'نام پلن',p.name)
    ]),
    field('pfeatures'+i,'ویژگی‌ها؛ هر خط یک ویژگی',(p.features||[]).join('\n'),'area')
@@ -828,7 +842,7 @@ function home(){return api('/api/owner').then(function(d){
   var prev=el('span',{class:'hint slug-preview'});si.closest('.field').append(prev);
   function show(){var v=si.value;prev.textContent=v?'صفحهٔ مشتری: '+location.host+'/s/'+v:''}
   si.addEventListener('input',function(){var c=si.value.toLowerCase().replace(/[\s_]+/g,'-').replace(/[^a-z0-9-]/g,'').replace(/-+/g,'-');if(c!==si.value)si.value=c;show()});show()})();
- $('#app').replaceChildren(head,pendingCard(),tabsView([['مزون‌ها',[el('div',{class:'grid grid--2'},[el('div',{class:'stack'},[list,create]),el('div',{class:'stack'},[accountsCard()])])]],['بازاریاب‌ها',[marketersCard(),academyCard(),marketerBotApprovalsCard(),marketerPricingCard()]],['آمار',[dashboard(d.salons)]],['اعتبار',[weightsCard(),ledgerCard(d.salons)]],['هشدار و ربات',[alertsCard(d),botCard(d.bot),botHealthCard()]],['سرویس‌ها',[smsCard(d.sms||{}),imageCard(d.image)]],['درخواست‌های صفحهٔ اصلی',[inquiriesCard()]]],'admin')) ;
+ $('#app').replaceChildren(head,pendingCard(),tabsView([['مزون‌ها',[el('div',{class:'grid grid--2'},[el('div',{class:'stack'},[list,create]),el('div',{class:'stack'},[accountsCard()])])]],['بازاریاب‌ها',[marketersCard(),academyCard(),marketerPaymentsCard(),marketerBotApprovalsCard(),marketerPricingCard()]],['آمار',[dashboard(d.salons)]],['اعتبار',[weightsCard(),ledgerCard(d.salons)]],['هشدار و ربات',[alertsCard(d),botCard(d.bot),botHealthCard()]],['سرویس‌ها',[smsCard(d.sms||{}),imageCard(d.image)]],['درخواست‌های صفحهٔ اصلی',[inquiriesCard()]]],'admin')) ;
 })}
 function smsCard(sms){
  var st=function(ok,on,off){return el('li',{class:ok?'on':'off'},[el('span',{class:'dot',html:ok?IC.check:IC.dash}),h('span',ok?on:off)])};
