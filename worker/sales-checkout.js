@@ -37,6 +37,21 @@ export async function submitPayment(db,env,rep,salon,plan,payload,telegramCall){
  }
  return {id,status:'pending',owner_notified:notified};
 }
+export async function resendPayment(db,env,rep,salon,telegramCall){
+ const p=await get(db,"SELECT * FROM sales_payment_requests WHERE salon_id=? AND marketer_id=? AND status='pending' ORDER BY requested_at DESC LIMIT 1",salon.id,rep.id);
+ must(p,'درخواست پرداخت در انتظار تأیید برای این مزون وجود ندارد',404);
+ const owners=await all(db,"SELECT chat_id FROM owner_chats WHERE platform='telegram'");
+ let sent=0;
+ for(const o of owners){
+  try{
+   await telegramCall(env,'telegram','sendMessage',{chat_id:o.chat_id,
+    text:'🔔 یادآوری بررسی واریز آینه\n🏬 '+salon.name+'\n👩‍💼 '+rep.name+'\n📦 '+p.plan_name+'\n💰 '+fa(p.reported_amount)+' تومان\n🔎 '+p.payment_ref+'\n⚠️ فقط پس از تطبیق با گردش حساب بانکی خودت تأیید کن.',
+    reply_markup:{inline_keyboard:[[{text:'✅ واریز را در بانک دیدم؛ فعال کن',callback_data:'sp:ok:'+p.id}],[{text:'❌ واریز تأیید نشد',callback_data:'sp:no:'+p.id}]]}});
+   sent++;
+  }catch(e){console.error('owner payment reminder failed',String(e).slice(0,160))}
+ }
+ return {id:p.id,owner_notified:sent>0};
+}
 export async function ownerPaymentCallback(ctx,query,send){
  if(ctx.p!=='telegram'||!String(query.data||'').startsWith('sp:'))return false;
  const db=ctx.db,chat=String(query.message?.chat?.id||query.from?.id||'');
