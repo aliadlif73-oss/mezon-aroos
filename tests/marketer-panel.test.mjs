@@ -39,14 +39,14 @@ test('only owner can provision marketers and passwords are hashed',async()=>{
  assert.equal((await call(e,'/api/sales/login',{username:'repone',password:'incorrect'})).status,401);
  assert.equal((await call(e,'/api/sales/me')).data.loggedIn,false);
 });
-test('marketers only see own salons; creation activates AI with preset credit but no owner permissions',async()=>{
+test('marketers only see own salons; creation starts in setup mode without paid or trial image credits',async()=>{
  const e=fixture();await rep(e,'repone');await rep(e,'reptwo');
  const one=await login(e,'repone'),two=await login(e,'reptwo');
  const made=await call(e,'/api/sales/salons/create',{name:'مزون اول',slug:'bridal-one',contact_name:'خانم تست',contact_phone:'09121234567',profile:{city:'تهران'}},one);
  assert.equal(made.status,200,JSON.stringify(made));
  const row=e.DB.sql.prepare('SELECT approved,credit_limit,settings,owner_id FROM salons WHERE slug=?').get('bridal-one');
- assert.equal(row.approved,1);assert.equal(row.credit_limit,10);assert.equal(JSON.parse(row.settings).generation_enabled,true);
- assert.equal(e.DB.sql.prepare('SELECT amount FROM credit_ledger WHERE salon_id=(SELECT id FROM salons WHERE slug=?)').get('bridal-one').amount,10);
+ assert.equal(row.approved,1);assert.equal(row.credit_limit,0);assert.equal(JSON.parse(row.settings).generation_enabled,false);
+ assert.equal(e.DB.sql.prepare('SELECT COUNT(*) n FROM credit_ledger WHERE salon_id=(SELECT id FROM salons WHERE slug=?)').get('bridal-one').n,0);
  assert.match(row.owner_id,/^sales:/);
  assert.equal((await call(e,'/api/owner',undefined,one)).status,401);
  assert.equal((await call(e,'/api/s/bridal-one/owner',undefined,one)).status,401);
@@ -92,20 +92,20 @@ test('disabling a rep revokes sessions and CSRF is checked',async()=>{
  assert.equal((await call(e,'/api/sales/login',{username:'repone',password:'TestSecret12345!'})).status,401);
 });
 
-test('owner sets next-salon credits by marketer; sales limits cannot be bypassed by global test mode',async()=>{
+test('new sales accounts cannot bypass staged trial limit through custom marketer credits or global test mode',async()=>{
  const e=fixture(),id=await rep(e,'repone');
  const caps=await call(e,'/api/sales/admin/credits',{id,initial_credits:37},owner);
  assert.equal(caps.status,200,JSON.stringify(caps));
  assert.equal((await call(e,'/api/sales/admin/credits',{id,initial_credits:2000},owner)).status,400);
  const who=await login(e,'repone');e.LIMITS_OFF='1';
  const make=await call(e,'/api/sales/salons/create',{slug:'credit-verified',name:'مزون اعتباری'},who);
- assert.equal(make.status,200,JSON.stringify(make));assert.equal(make.data.credits,37);
+ assert.equal(make.status,200,JSON.stringify(make));assert.equal(make.data.credits,0);
  const row=e.DB.sql.prepare('SELECT approved,credit_limit,settings FROM salons WHERE slug=?').get('credit-verified');
- assert.equal(row.approved,1);assert.equal(row.credit_limit,37);
- assert.equal(JSON.parse(row.settings).daily_limit,37);
+ assert.equal(row.approved,1);assert.equal(row.credit_limit,0);
+ assert.equal(JSON.parse(row.settings).daily_limit,20);
  const guest=await call(e,'/api/s/credit-verified/session',{});assert.equal(guest.status,200);
  const session=await call(e,'/api/s/credit-verified/session',undefined,{'cookie':guest.cookie});
- assert.equal(session.status,200,JSON.stringify(session));assert.ok(session.data.quota,'sales credit cap must survive LIMITS_OFF=1');
+ assert.equal(session.status,200,JSON.stringify(session));assert.ok(session.data.quota,'setup stage preserves server-side quota metadata even when LIMITS_OFF=1');
 });
 test('marketer can only GET customers of own salon, with full phone and name but no edit route',async()=>{
  const e=fixture();await rep(e,'repone');await rep(e,'reptwo');
@@ -159,14 +159,14 @@ test('platform admin activates subscription once and grants exactly the advertis
  await rep(e,'repplan');const repHeaders=await login(e,'repplan');
  await call(e,'/api/sales/salons/create',{slug:'plan-test',name:'مزون اشتراک'},repHeaders);
  const before=e.DB.sql.prepare('SELECT credit_limit,settings FROM salons WHERE slug=?').get('plan-test');
- assert.equal(before.credit_limit,10);
+ assert.equal(before.credit_limit,0);
  assert.equal((await call(e,'/api/sales/admin/subscription',{slug:'plan-test',plan_id:'three'},repHeaders)).status,401);
  assert.equal((await call(e,'/api/s/plan-test/public')).data.mix_enabled,false);
  const grant=await call(e,'/api/sales/admin/subscription',{slug:'plan-test',plan_id:'three'},owner);
  assert.equal(grant.status,200,JSON.stringify(grant));
  assert.equal(grant.data.subscription.plan_id,'three');
  assert.equal(grant.data.subscription.images_granted,100);
- assert.equal(grant.data.credit_limit,110);
+ assert.equal(grant.data.credit_limit,100);
  const active=await call(e,'/api/s/plan-test/public');
  assert.equal(active.data.mix_enabled,true);
  assert.equal(active.data.subscription.active,true);
