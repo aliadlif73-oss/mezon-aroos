@@ -16,6 +16,8 @@ export async function submitPayment(db,env,rep,salon,plan,payload,telegramCall){
  const amount=Number(payload.amount),ref=cut(payload.reference,100),note=cut(payload.note,300);
  must(Number.isSafeInteger(amount)&&amount>0,'مبلغ واریز را به تومان وارد کن',400);
  must(ref.length>=5,'کد پیگیری واریز حداقل پنج نویسه باشد',400);
+ const duplicate=await get(db,"SELECT id FROM sales_payment_requests WHERE payment_ref=? AND status IN ('pending','processing','approved')",ref);
+ must(!duplicate,'این کد پیگیری بانکی قبلاً برای یک سفارش دیگر ثبت شده است',409);
  must(amount===plan.price,'مبلغ واریزی باید با تعرفه رسمی پلن برابر باشد؛ پرداخت بخشی نیازمند تأیید جداگانه است',409);
  must(!subscriptionState(parse(salon.settings)).active,'اشتراک پولی این مزون از قبل فعال است',409);
  const pending=await get(db,"SELECT id FROM sales_payment_requests WHERE salon_id=? AND status IN ('pending','processing')",salon.id);
