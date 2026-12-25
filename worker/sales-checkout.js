@@ -104,6 +104,7 @@ export async function ownerPaymentCallback(ctx,query,send){
 export async function saveRemoteSetup(db,salon,values){
  const b={device_ready:values.device_ready===true?1:0,manager_trained:values.manager_trained===true?1:0,test_passed:values.test_passed===true?1:0,handed_over:values.handed_over===true?1:0,device_type:cut(values.device_type,60)};
  must(!b.handed_over||(b.device_ready&&b.manager_trained&&b.test_passed),'قبل از تحویل، دستگاه، آموزش مدیر و تست پرو باید تأیید شوند',409);
+ must(!b.handed_over||subscriptionState(parse(salon.settings)).active,'تحویل تجاری نهایی فقط بعد از تأیید واریز توسط علی و فعال‌شدن اشتراک مجاز است',409);
  await run(db,"INSERT INTO sales_remote_setup(salon_id,device_ready,manager_trained,test_passed,handed_over,device_type,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(salon_id) DO UPDATE SET device_ready=excluded.device_ready,manager_trained=excluded.manager_trained,test_passed=excluded.test_passed,handed_over=excluded.handed_over,device_type=excluded.device_type,updated_at=excluded.updated_at",salon.id,b.device_ready,b.manager_trained,b.test_passed,b.handed_over,b.device_type,Date.now());
  return {...b,ok:true};
 }
