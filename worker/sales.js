@@ -283,6 +283,9 @@ export async function salesApi(req,env){
  if(p==='/api/sales/voice-status'&&req.method==='GET'){return J(await voiceLinkState(db,rep));}
  if(p==='/api/sales/academy/status'&&req.method==='GET'){const a=await academyGate(db,rep.id);return J({required:a.required,passed:a.passed,completed:a.completed,total:a.total,current_chapter:a.chapter?{number:a.chapter.chapter_no,title:a.chapter.title}:null});}
  if(p==='/api/sales/leads/history'&&req.method==='GET'){return J(await leadHistory(db,String(u.searchParams.get('id')||''),rep.id));}
+ if(p==='/api/sales/leads/list'&&req.method==='GET'){
+  return J({leads:await many(db,"SELECT id,salon_name,contact_name,phone,status,last_outcome,short_report,next_followup_at,followup_reason,created_at,updated_at FROM sales_phone_leads WHERE assigned_marketer_id=? ORDER BY CASE WHEN status IN ('active','awaiting_outcome') THEN 0 WHEN status='followup' THEN 1 ELSE 2 END,updated_at DESC LIMIT 100",rep.id)});
+ }
  if(p==='/api/sales/leads/stats'&&req.method==='GET'){return J({counts:await leadCounts(db,rep.id),followups:await followupStats(db,rep.id)});}
  if(p==='/api/sales/calls'&&req.method==='GET'){return J({calls:await repCalls(db,rep)});}
  if(p==='/api/sales/pricing'&&req.method==='GET'){
