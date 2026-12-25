@@ -3,7 +3,8 @@ import {Problem,must,uid,token,hash,text,digits,safeLink,limited} from './domain
 import {same} from './auth.js';
 import {owner} from './server.js';
 import {putImage,maxUpload} from './storage.js';
-import {newLinkCode} from './telegram.js';
+import {newLinkCode,call} from './telegram.js';
+import {salonPayments,submitPayment,saveRemoteSetup,remoteSetup} from './sales-checkout.js';
 import {normalizeDressSizes} from './dress-sizes.js';
 import {normalizeDressPhoto} from './dress-background.js';
 import {makeSalesVoiceLink,voiceLinkState,adminCalls,repCalls} from './sales-call-ai.js';
@@ -11,7 +12,7 @@ import {importPhoneLeads,adminLeadList,leadCounts} from './sales-leads.js';
 import {followupStats,leadHistory} from './sales-followups.js';
 import {saveChapter,setChapterAudio,adminChapters,adminAcademyReport,academyGate,draftChapterQuestions} from './sales-academy.js';
 import {mp4DurationSeconds} from './audio-duration.js';
-import {PLAN_MONTHS,addPlanMonths,subscriptionState} from './subscriptions.js';
+import {PLAN_MONTHS,addPlanMonths,subscriptionState,trialState} from './subscriptions.js';
 
 const enc=new TextEncoder();
 const J=(v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json;charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
@@ -99,7 +100,7 @@ async function ownSalon(db,rep,slug){
  must(row,'این مزون در فهرست شما نیست',404);
  return row;
 }
-const showSalon=s=>({id:s.id,slug:s.slug,name:s.name,profile:parse(s.profile),stage:s.stage,approved:!!s.approved,bot_link_approved:!!s.bot_link_approved,contact_name:s.contact_name,contact_phone:s.contact_phone,note:s.note,next_followup_at:s.next_followup_at,updated_at:s.sales_updated_at,created_at:s.created_at,telegram:!!s.telegram_chat_id,bale:!!s.bale_chat_id});
+const showSalon=s=>({id:s.id,slug:s.slug,name:s.name,profile:parse(s.profile),stage:s.stage,approved:!!s.approved,bot_link_approved:!!s.bot_link_approved,trial:trialState(parse(s.settings)),contact_name:s.contact_name,contact_phone:s.contact_phone,note:s.note,next_followup_at:s.next_followup_at,updated_at:s.sales_updated_at,created_at:s.created_at,telegram:!!s.telegram_chat_id,bale:!!s.bale_chat_id});
 const links=(env,slug)=>(env.APP_ORIGIN||'https://ayneh-mezon.site')+'/s/'+slug;
 
 export async function salesApi(req,env){
@@ -149,6 +150,10 @@ export async function salesApi(req,env){
  if(p==='/api/sales/admin/academy/report'&&req.method==='GET'){await owner(req,env);return J(await adminAcademyReport(db));}
  if(p==='/api/sales/admin/academy/release-uncertain'&&post){await owner(req,env);const b=await body(),id=String(b.answer_id||'');must(/^[a-f0-9-]{36}$/.test(id),'شناسه ارزیابی نامعتبر است',400);const row=await first(db,'SELECT id,status FROM sales_academy_answers WHERE id=?',id);must(row&&row.status==='uncertain','فقط پاسخ‌های نامشخص پس از بررسی دستی قابل آزادسازی‌اند',409);const changed=await exec(db,"UPDATE sales_academy_answers SET status='failed',error_code='owner_released_after_provider_check',finished_at=? WHERE id=? AND status='uncertain'",Date.now(),id);return J({ok:!!changed.meta?.changes,answer_id:id,note:'مدیر پس از بررسی دستی نتیجه نامشخص KIE را آزاد کرد؛ بازاریاب می‌تواند وویس جدید ارسال کند.'});}
 
+ if(p==='/api/sales/admin/payments'&&req.method==='GET'){
+  await owner(req,env);
+  return J({payments:await many(db,"SELECT p.id,p.plan_name,p.expected_amount,p.reported_amount,p.payment_ref,p.status,p.requested_at,p.handled_at,s.name salon,m.name marketer FROM sales_payment_requests p JOIN salons s ON s.id=p.salon_id JOIN marketers m ON m.id=p.marketer_id ORDER BY p.requested_at DESC LIMIT 100")});
+ }
  if(p==='/api/sales/admin/phone-leads/history'&&req.method==='GET'){await owner(req,env);return J(await leadHistory(db,String(u.searchParams.get('id')||'')));}
  if(p==='/api/sales/admin/phone-leads'&&req.method==='GET'){await owner(req,env);return J({leads:await adminLeadList(db),counts:await leadCounts(db),followups:await followupStats(db),marketers:await many(db,'SELECT id,name,username FROM marketers WHERE active=1 ORDER BY name')});}
  if(p==='/api/sales/admin/phone-leads/import'&&post){await owner(req,env);const b=await body();return J(await importPhoneLeads(db,String(b.marketer_id||''),b.leads));}
@@ -298,16 +303,14 @@ export async function salesApi(req,env){
   must(name.length>=2,'نام مزون را وارد کنید');
   must(!await first(db,'SELECT 1 FROM salons WHERE slug=?',slug),'این شناسه قبلاً ثبت شده است',409);
   const id=uid(),now=Date.now(),profile=updatedProfile({},b.profile||{});
-  const initial=Number((await first(db,'SELECT initial_credits FROM marketers WHERE id=?',rep.id))?.initial_credits);
-  must(Number.isInteger(initial)&&initial>=1&&initial<=500,'اعتبار اولیه بازاریاب معتبر نیست',403);
+  // A new sales salon is created in setup-only mode. Trial starts on explicit action after setup.
   const contact=clean(b.contact_name||'',90),contactPhone=normalizePhone(b.contact_phone);
-  const settings={generation_enabled:true,reference_verified:true,catalog:false,allow_own_dress:false,daily_limit:initial,quota_per_line:4};
+  const settings={generation_enabled:false,reference_verified:true,catalog:false,allow_own_dress:false,daily_limit:20,quota_per_line:4,sales_trial_pending:true};
   await db.batch([
-   db.prepare("INSERT INTO salons(id,slug,owner_id,name,profile,settings,created_at,approved,credit_limit,manage_token) VALUES(?,?,?,?,?,?,?,1,?,NULL)").bind(id,slug,'sales:'+rep.id,name,JSON.stringify(profile),JSON.stringify(settings),now,initial),
-   db.prepare("INSERT INTO marketer_salons(salon_id,marketer_id,stage,contact_name,contact_phone,created_at,updated_at) VALUES(?,?, 'new',?,?,?,?)").bind(id,rep.id,contact,contactPhone,now,now),
-   db.prepare('INSERT INTO credit_ledger(id,salon_id,amount,method,ref,by_who,limit_after,created_at) VALUES(?,?,?,?,?,?,?,?)').bind(uid(),id,initial,'opening','field-sales',rep.username,initial,now)
+   db.prepare("INSERT INTO salons(id,slug,owner_id,name,profile,settings,created_at,approved,credit_limit,manage_token) VALUES(?,?,?,?,?,?,?,1,0,NULL)").bind(id,slug,'sales:'+rep.id,name,JSON.stringify(profile),JSON.stringify(settings),now),
+   db.prepare("INSERT INTO marketer_salons(salon_id,marketer_id,stage,contact_name,contact_phone,created_at,updated_at) VALUES(?,?, 'new',?,?,?,?)").bind(id,rep.id,contact,contactPhone,now,now)
   ]);
-  return J({ok:true,slug,url:links(env,slug),status:'active',credits:initial,bot_link_approved:false});
+  return J({ok:true,slug,url:links(env,slug),status:'setup',credits:0,bot_link_approved:false});
  }
  const view=p.match(/^\/api\/sales\/salons\/(?!customers$)([a-z0-9-]{3,46})$/);
  if(view&&req.method==='GET'){
@@ -322,7 +325,7 @@ export async function salesApi(req,env){
   ]);
   const pf=parse(salon.profile),needed=['logo','cover','address','phone','instagram','city'];
   const metrics={visitors:Number(v?.n||0),tryons:Number(g?.n||0),requests:Number(l?.n||0),dresses:portfolio.length,profile_done:needed.filter(k=>!!pf[k]).length,profile_total:needed.length};
-  return J({salon:{...showSalon(salon),subscription:subscriptionState(parse(salon.settings))},portfolio,metrics,url:links(env,salon.slug)});
+  return J({salon:{...showSalon(salon),subscription:subscriptionState(parse(salon.settings))},portfolio,metrics,url:links(env,salon.slug),payments:await salonPayments(db,salon.id),setup:await remoteSetup(db,salon.id)});
  }
  if(p==='/api/sales/salons/customers'&&req.method==='GET'){
   const salon=await ownSalon(db,rep,String(u.searchParams.get('slug')||''));
@@ -332,6 +335,32 @@ export async function salesApi(req,env){
   const args=q?[salon.id,'%'+q+'%','%'+q+'%','%'+q+'%']:[salon.id];
   const rows=await many(db,"SELECT l.id,l.name,l.phone,l.telegram,l.look,l.intent,l.note,l.visit_note,l.salon_status,l.status,l.created_at,t.name AS staff FROM leads l LEFT JOIN team t ON t.id=l.staff_id WHERE l.salon_id=?"+filter+' ORDER BY l.created_at DESC,l.id DESC LIMIT 51 OFFSET ?',...args,offset);
   return J({customers:rows.slice(0,50),more:rows.length>50,offset:offset+50,slug:salon.slug});
+ }
+ if(p==='/api/sales/salons/trial'&&post){
+  const b=await body(),salon=await ownSalon(db,rep,String(b.slug||'')),cfg=parse(salon.settings),pf=parse(salon.profile);
+  must(!cfg.sales_trial&&!cfg.subscription&&cfg.sales_trial_pending===true,'این مزون قبلاً دوره آزمایشی یا اشتراک دریافت کرده است',409);
+  must(pf.manager&&pf.phone&&pf.city&&pf.address,'قبل از شروع آزمایش، نام مدیر، تلفن، شهر و نشانی مزون را تکمیل کن',409);
+  const clothes=await first(db,'SELECT COUNT(*) n FROM portfolio WHERE salon_id=? AND published=1',salon.id);
+  must(Number(clothes?.n||0)>=1,'قبل از شروع آزمایش حداقل یک لباس واقعی مزون را ثبت کن',409);
+  const now=Date.now(),next=JSON.stringify({...cfg,generation_enabled:true,sales_trial_pending:false,sales_trial:{started_at:now,expires_at:now+72*3600000,images_limit:20}});
+  const tx=await db.batch([
+   db.prepare('UPDATE salons SET settings=?,credit_limit=20 WHERE id=? AND settings=? AND credit_limit=0').bind(next,salon.id,salon.settings),
+   db.prepare("INSERT INTO credit_ledger(id,salon_id,amount,method,ref,by_who,limit_after,created_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM salons WHERE id=? AND settings=?)").bind(uid(),salon.id,20,'sales-trial','72h-20',rep.username,20,now,salon.id,next),
+   db.prepare('UPDATE marketer_salons SET bot_link_approved=1,updated_at=? WHERE salon_id=?').bind(now,salon.id)
+  ]);
+  must(tx[0]?.meta?.changes===1&&tx[1]?.meta?.changes===1,'آزمایش قبلاً شروع شده یا هم‌زمان تغییر کرده است',409);
+  return J({ok:true,started_at:now,expires_at:now+72*3600000,images:20});
+ }
+ if(p==='/api/sales/salons/payment'&&post){
+  const b=await body(),salon=await ownSalon(db,rep,String(b.slug||''));
+  const opts=displayPricing(await priceConfig(db)).plans,plan=opts.find(x=>x.id===b.plan_id);
+  must(plan,'پلن فروش نامعتبر است',400);
+  const receipt=await submitPayment(db,env,rep,salon,plan,b,call);
+  return J(receipt);
+ }
+ if(p==='/api/sales/salons/setup'&&post){
+  const b=await body(),salon=await ownSalon(db,rep,String(b.slug||''));
+  return J(await saveRemoteSetup(db,salon,b));
  }
  if(p==='/api/sales/salons/update'&&post){
   const b=await body(),salon=await ownSalon(db,rep,String(b.slug||'')),name=b.name===undefined?salon.name:clean(b.name,100);
