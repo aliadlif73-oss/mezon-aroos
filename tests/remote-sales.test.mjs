@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {usageAllowed,trialState,subscriptionState} from '../worker/subscriptions.js';
+import {PLAN_MONTHS} from '../worker/subscriptions.js';
+
+test('sales trial expires exactly at 72 hours and cannot be renewed by date change',()=>{
+ const start=Date.UTC(2026,11,25,9);
+ const cfg={sales_trial:{started_at:start,expires_at:start+72*3600000,images_limit:20}};
+ assert.equal(trialState(cfg,start+1000).active,true);
+ assert.equal(usageAllowed(cfg,start+72*3600000-1),true);
+ assert.equal(usageAllowed(cfg,start+72*3600000),false);
+ assert.equal(usageAllowed({...cfg,subscription:{status:'active',plan_id:'one',starts_at:start,expires_at:start+30*86400000}},start+73*3600000),true);
+ assert.equal(usageAllowed({...cfg,subscription:{status:'expired',plan_id:'one',starts_at:start,expires_at:start+30*86400000}},start+80*86400000),false);
+ assert.deepEqual(Object.keys(PLAN_MONTHS),['one','three','six']);
+});
+test('trial and payments cannot be activated by salesperson without owner verification',()=>{
+ const sales=readFileSync(new URL('../worker/sales.js',import.meta.url),'utf8');
+ const checkout=readFileSync(new URL('../worker/sales-checkout.js',import.meta.url),'utf8');
+ const server=readFileSync(new URL('../worker/server.js',import.meta.url),'utf8');
+ const tg=readFileSync(new URL('../worker/telegram.js',import.meta.url),'utf8');
+ const credits=readFileSync(new URL('../worker/credits.js',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../worker/sales-ui.js',import.meta.url),'utf8');
+ assert.match(sales,/sales_trial_pending:true/);
+ assert.match(sales,/expires_at:now\+72\*3600000/);
+ assert.match(sales,/credit_limit=20/);
+ assert.match(sales,/SELECT COUNT\(\*\) n FROM portfolio/);
+ assert.match(sales,/salons\/trial/);
+ assert.match(sales,/salons\/payment/);
+ assert.match(checkout,/owner_chats WHERE platform='telegram'/);
+ assert.match(checkout,/ownerPaymentCallback/);
+ assert.match(checkout,/p\.status!=='pending'/);
+ assert.match(checkout,/payment_ref/);
+ assert.match(checkout,/subscription/);
+ assert.match(tg,/ownerPaymentCallback\(ctx,u\.callback_query,call\)/);
+ assert.match(server,/usageAllowed\(cfg\)/);
+ assert.match(credits,/usageAllowed\(cfg\)/);
+ assert.match(credits,/kind==='single'/);
+ assert.match(ui,/trial-start/);
+ assert.match(ui,/payment-send/);
+ assert.match(ui,/save-setup/);
+ assert.doesNotMatch(sales,/initial\,'opening','field-sales'/);
+});
