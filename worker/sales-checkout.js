@@ -75,6 +75,8 @@ export async function ownerPaymentCallback(ctx,query,send){
   ]);
   must(tx[0]?.meta?.changes===1&&tx[1]?.meta?.changes===1,'ثبت اشتراک همزمان تغییر کرده است',409);
   await run(db,"UPDATE sales_payment_requests SET status='approved',handled_at=?,handled_by=? WHERE id=? AND status='processing'",Date.now(),chat,id);
+  await run(db,"UPDATE marketer_salons SET stage='won',updated_at=? WHERE salon_id=? AND marketer_id=?",Date.now(),p.salon_id,p.marketer_id);
+  await run(db,"UPDATE sales_phone_leads SET status='won',sales_stage='won',last_outcome='won',completed_at=?,next_followup_at=NULL,updated_at=? WHERE linked_salon_id=? AND assigned_marketer_id=?",Date.now(),Date.now(),p.salon_id,p.marketer_id);
   await say('✅ واریز تأیید شد و اشتراک «'+p.name+'» فعال شد.\nپلن: '+p.plan_name+'\nمبلغ: '+fa(p.reported_amount)+' تومان\nشناسه: '+id.slice(0,8));
   if(p.marketer_chat)await send(ctx.env,'telegram','sendMessage',{chat_id:p.marketer_chat,text:'✅ واریز «'+p.name+'» تأیید و اشتراک فعال شد. اکنون آموزش و تحویل غیرحضوری را کامل کن.\n'+(ctx.env.APP_ORIGIN||'https://ayneh-mezon.site')+'/sales'}).catch(()=>{});
  }catch(e){
