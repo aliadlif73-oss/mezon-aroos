@@ -8,7 +8,7 @@ import {salonPayments,submitPayment,saveRemoteSetup,remoteSetup} from './sales-c
 import {normalizeDressSizes} from './dress-sizes.js';
 import {normalizeDressPhoto} from './dress-background.js';
 import {makeSalesVoiceLink,voiceLinkState,adminCalls,repCalls} from './sales-call-ai.js';
-import {importPhoneLeads,adminLeadList,leadCounts} from './sales-leads.js';
+import {importPhoneLeads,adminLeadList,leadCounts,canonicalPhone} from './sales-leads.js';
 import {followupStats,leadHistory} from './sales-followups.js';
 import {saveChapter,setChapterAudio,adminChapters,adminAcademyReport,academyGate,draftChapterQuestions} from './sales-academy.js';
 import {mp4DurationSeconds} from './audio-duration.js';
@@ -284,7 +284,7 @@ export async function salesApi(req,env){
  if(p==='/api/sales/academy/status'&&req.method==='GET'){const a=await academyGate(db,rep.id);return J({required:a.required,passed:a.passed,completed:a.completed,total:a.total,current_chapter:a.chapter?{number:a.chapter.chapter_no,title:a.chapter.title}:null});}
  if(p==='/api/sales/leads/history'&&req.method==='GET'){return J(await leadHistory(db,String(u.searchParams.get('id')||''),rep.id));}
  if(p==='/api/sales/leads/list'&&req.method==='GET'){
-  return J({leads:await many(db,"SELECT id,salon_name,contact_name,phone,status,last_outcome,short_report,next_followup_at,followup_reason,created_at,updated_at FROM sales_phone_leads WHERE assigned_marketer_id=? ORDER BY CASE WHEN status IN ('active','awaiting_outcome') THEN 0 WHEN status='followup' THEN 1 ELSE 2 END,updated_at DESC LIMIT 100",rep.id)});
+  return J({leads:await many(db,"SELECT id,salon_name,contact_name,phone,status,sales_stage,last_outcome,short_report,next_followup_at,followup_reason,created_at,updated_at FROM sales_phone_leads WHERE assigned_marketer_id=? ORDER BY CASE WHEN status IN ('active','awaiting_outcome') THEN 0 WHEN status='followup' THEN 1 ELSE 2 END,updated_at DESC LIMIT 100",rep.id)});
  }
  if(p==='/api/sales/leads/stats'&&req.method==='GET'){return J({counts:await leadCounts(db,rep.id),followups:await followupStats(db,rep.id)});}
  if(p==='/api/sales/calls'&&req.method==='GET'){return J({calls:await repCalls(db,rep)});}
@@ -313,6 +313,10 @@ export async function salesApi(req,env){
    db.prepare("INSERT INTO salons(id,slug,owner_id,name,profile,settings,created_at,approved,credit_limit,manage_token) VALUES(?,?,?,?,?,?,?,1,0,NULL)").bind(id,slug,'sales:'+rep.id,name,JSON.stringify(profile),JSON.stringify(settings),now),
    db.prepare("INSERT INTO marketer_salons(salon_id,marketer_id,stage,contact_name,contact_phone,created_at,updated_at) VALUES(?,?, 'new',?,?,?,?)").bind(id,rep.id,contact,contactPhone,now,now)
   ]);
+  if(contactPhone){
+   let phone=null;try{phone=canonicalPhone(contactPhone)}catch{}
+   if(phone)await exec(db,"UPDATE sales_phone_leads SET linked_salon_id=?,sales_stage='new',updated_at=? WHERE phone=? AND assigned_marketer_id=? AND linked_salon_id IS NULL",id,now,phone,rep.id);
+  }
   return J({ok:true,slug,url:links(env,slug),status:'setup',credits:0,bot_link_approved:false});
  }
  const view=p.match(/^\/api\/sales\/salons\/(?!customers$)([a-z0-9-]{3,46})$/);
@@ -381,6 +385,7 @@ export async function salesApi(req,env){
    db.prepare('UPDATE salons SET name=?,profile=? WHERE id=?').bind(name,JSON.stringify(profile),salon.id),
    db.prepare('UPDATE marketer_salons SET stage=?,contact_name=?,contact_phone=?,note=?,next_followup_at=?,updated_at=? WHERE salon_id=? AND marketer_id=?').bind(stage,contact,contactPhone,note,next,Date.now(),salon.id,rep.id)
   ]);
+  await exec(db,'UPDATE sales_phone_leads SET sales_stage=?,updated_at=? WHERE linked_salon_id=? AND assigned_marketer_id=?',stage,Date.now(),salon.id,rep.id);
   return J({ok:true});
  }
  if(p==='/api/sales/salons/upload'&&post){
