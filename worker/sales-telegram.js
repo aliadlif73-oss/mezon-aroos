@@ -302,7 +302,8 @@ async function menuAction(ctx,rep,action,args){
   const s=await own(ctx.db,rep,args[0]);
   must(!subscriptionState(parse(s.settings)).active,'اشتراک پولی این مزون فعال است',409);
   const plans=await pricePlans(ctx.db);
-  await ctx.say('💳 خرید مستقیم یا خرید بعد از آزمایش برای '+s.name+'\nانتخاب پلن اختیاری است و آزمایش رایگان پیش‌شرط خرید نیست.\nبازاریاب پول دریافت نمی‌کند؛ مشتری فقط به حساب رسمی مورد تأیید علی واریز می‌کند.',kb([...plans.map(p=>[['📦 '+p.name+' · '+fa(p.price)+' تومان','sr:plan:'+args[0]+':'+p.id]]),[['🔙 مزون','sr:open:'+args[0]]]));return;
+  const rows=plans.map(p=>[['📦 '+p.name+' · '+fa(p.price)+' تومان','sr:plan:'+args[0]+':'+p.id]]);rows.push([['🔙 مزون','sr:open:'+args[0]]]);
+  await ctx.say('💳 خرید مستقیم یا خرید بعد از آزمایش برای '+s.name+'\nآزمایش رایگان پیش‌شرط خرید نیست.\nبازاریاب پول دریافت نمی‌کند؛ مشتری فقط به حساب رسمی مورد تأیید علی واریز می‌کند.',kb(rows));return;
  }
  if(action==='plan'){
   const salon=await own(ctx.db,rep,args[0]),plans=await pricePlans(ctx.db),plan=plans.find(p=>p.id===args[1]);
