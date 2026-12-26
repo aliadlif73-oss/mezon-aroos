@@ -69,8 +69,9 @@ export const keyboard=(active=true,leadId='')=>({inline_keyboard:active?[
  [{text:'📆 درخواست دمو',callback_data:'sf:r:demo:'+leadId.slice(0,8)},{text:'💳 درخواست خرید',callback_data:'sf:c:won:'+leadId.slice(0,8)}],
  [{text:'❌ علاقه ندارد',callback_data:'sf:c:lost:'+leadId.slice(0,8)},{text:'🚫 شماره اشتباه',callback_data:'sl:invalid:'+leadId.slice(0,8)}],
  [{text:'⏭ دریافت شماره بعدی (پس از ثبت نتیجه)',callback_data:'sl:next'}],
+ [{text:'🏬 مرکز فروش و مدیریت مزون',callback_data:'sr:menu'}],
  [{text:'🎓 آکادمی آموزش فروش',callback_data:'ac:open'}]
-]:[[{text:'🎓 آکادمی آموزش فروش',callback_data:'ac:open'}],[{text:'📞 دریافت شماره بعدی',callback_data:'sl:next'}]]});
+]:[[{text:'🏬 مرکز فروش و مدیریت مزون',callback_data:'sr:menu'}],[{text:'🎓 آکادمی آموزش فروش',callback_data:'ac:open'}],[{text:'📞 دریافت شماره بعدی',callback_data:'sl:next'}]]});
 export const recordedKeyboard=leadId=>outcomeKeys(leadId);
 export async function sendLead(ctx,lead,reused=false){
  if(!lead){await ctx.say('✅ شماره جدیدی در صف شما نمانده است. از مدیر بخواه شماره‌های تازه وارد کند.');return}
