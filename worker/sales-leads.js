@@ -66,7 +66,7 @@ export async function claimLead(db,marketerId){
 export const keyboard=(active=true,leadId='')=>({inline_keyboard:active?[
  [{text:'📝 ثبت گزارش کوتاه',callback_data:'sl:note:'+leadId.slice(0,8)},{text:'📵 پاسخ نداد',callback_data:'sl:noanswer:'+leadId.slice(0,8)}],
  [{text:'🤔 نیاز به فکر کردن',callback_data:'sf:r:thinking:'+leadId.slice(0,8)},{text:'⏰ بعداً تماس بگیرید',callback_data:'sf:r:callback:'+leadId.slice(0,8)}],
- [{text:'📆 درخواست دمو',callback_data:'sf:r:demo:'+leadId.slice(0,8)},{text:'✅ فروش موفق',callback_data:'sf:c:won:'+leadId.slice(0,8)}],
+ [{text:'📆 درخواست دمو',callback_data:'sf:r:demo:'+leadId.slice(0,8)},{text:'💳 درخواست خرید',callback_data:'sf:c:won:'+leadId.slice(0,8)}],
  [{text:'❌ علاقه ندارد',callback_data:'sf:c:lost:'+leadId.slice(0,8)},{text:'🚫 شماره اشتباه',callback_data:'sl:invalid:'+leadId.slice(0,8)}],
  [{text:'⏭ دریافت شماره بعدی (پس از ثبت نتیجه)',callback_data:'sl:next'}],
  [{text:'🎓 آکادمی آموزش فروش',callback_data:'ac:open'}]
@@ -171,6 +171,15 @@ export async function handleFollowupCallback(ctx,query){
     await ctx.say('📅 برای «'+active.salon_name+'»، علت پیگیری «'+(followupLabel[reason]||'پیگیری')+'» ثبت موقت شد.\n'+(followupGuidance[reason]||'')+'\nزمان دقیق تماس مجدد را انتخاب کن. بدون تاریخ، پرونده بسته نمی‌شود.',{reply_markup:followupKeys(active.id)});
    }catch(e){await ctx.say('⚠️ '+e.message)}
   }else{
+   if(parts[2]==='won'){
+    // A salesperson's intent to purchase is not bank-confirmed revenue.
+    const now=Date.now();
+    await run(ctx.db,"UPDATE sales_phone_leads SET status='followup',sales_stage='negotiation',last_outcome='purchase_requested',next_followup_at=?,followup_reason='callback',updated_at=? WHERE id=? AND assigned_marketer_id=? AND status IN ('active','awaiting_outcome')",now+86400000,now,active.id,rep.marketer_id);
+    await run(ctx.db,'UPDATE sales_call_bot_links SET awaiting_lead_id=NULL,awaiting_action=NULL WHERE marketer_id=?',rep.marketer_id);
+    await addHistory(ctx.db,active.id,rep.marketer_id,'purchase_requested','مشتری آماده خرید است؛ هنوز پرداخت تأیید نشده').catch(()=>{});
+    await ctx.say('💳 «'+active.salon_name+'» برای خرید ابراز آمادگی کرده، اما هنوز فروش قطعی نیست.\nبرای ایجاد پرونده و ثبت خرید مستقیم دکمه زیر را بزن. تأیید پرداخت فقط با علی است.',{reply_markup:{inline_keyboard:[[{text:'🏬 ساخت پرونده / خرید مستقیم',callback_data:'sr:from:'+active.id.slice(0,8)}],[{text:'📞 دریافت شماره بعدی',callback_data:'sl:next'}]]}});
+    return true;
+   }
    try{
     await closeLead(ctx.db,rep.marketer_id,active.id,parts[2]);
     await ctx.say('✅ نتیجه قطعی برای «'+active.salon_name+'» ذخیره شد. برای ادامه:',{reply_markup:keyboard(false)});
