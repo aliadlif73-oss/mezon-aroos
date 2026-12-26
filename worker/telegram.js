@@ -28,6 +28,7 @@ import {setConsent} from './social.js';
 import {creditStatus,requestRecharge,PACKS} from './credits.js';
 import {supportMessage,aiCheckCommand} from './support.js';
 import {salesVoiceMessage,ownerSalesReport} from './sales-call-ai.js';
+import {salesBotCallback} from './sales-telegram.js';
 import {academyCallback,academyAdminAudio} from './sales-academy.js';
 import {handleLeadCallback,handleFollowupCallback} from './sales-leads.js';
 import {sendWelcome,onbCallback,onboardingMessage,clearOnb,processDue} from './onboarding.js';
@@ -136,7 +137,7 @@ async function handle(req,env,p,exec){
  try{
   // Telegram may deliver the same update twice; handle each once.
   if(Number.isInteger(u.update_id)){const seen=await run(db,'INSERT OR IGNORE INTO bot_seen(key,created_at) VALUES(?,?)',p+':'+u.update_id,Date.now());if(!seen.meta.changes)return J({ok:true})}
-  if(u.callback_query){if(await ownerPaymentCallback(ctx,u.callback_query,call))return J({ok:true});if(await academyCallback(ctx,u.callback_query))return J({ok:true});if(await handleFollowupCallback(ctx,u.callback_query))return J({ok:true});if(await handleLeadCallback(ctx,u.callback_query))return J({ok:true});await onCallback(ctx,u.callback_query);return J({ok:true})}
+  if(u.callback_query){if(await ownerPaymentCallback(ctx,u.callback_query,call))return J({ok:true});if(await salesBotCallback(ctx,u.callback_query))return J({ok:true});if(await academyCallback(ctx,u.callback_query))return J({ok:true});if(await handleFollowupCallback(ctx,u.callback_query))return J({ok:true});if(await handleLeadCallback(ctx,u.callback_query))return J({ok:true});await onCallback(ctx,u.callback_query);return J({ok:true})}
   const m=u.message;if(!m||m.chat?.type!=='private')return J({ok:true});
   ctx.chat=String(m.chat.id);ctx.name=String(m.from?.first_name||'').replace(/\s+/g,' ').trim().slice(0,40);ctx.say=(t,extra={})=>call(env,p,'sendMessage',{chat_id:ctx.chat,text:t,...extra});
   const textIn=(m.text||'').trim();
